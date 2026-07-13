@@ -5,6 +5,8 @@
 
 ## 当前任务
 
-无（Screenshot 内联压缩已完成）。
+“任务结束后的自动复盘、分级记忆沉淀与执行前检索注入”改进计划已通过 converge 收敛，等待用户确认是否实施。
 
-最近完成：`docs/plans/active/2026-06-22-screenshot-compression.md` → 已执行完毕。
+- 计划：`docs/plans/active/20260713-automatic-retrospective-memory-loop.md`
+- 当前阶段：计划已收敛（盲审 `可执行`，尚未实施）
+- 下一步：用户拍板后按 Stage 0 开始实施；设计审查的 4 条咨询意见在实施时裁决。
