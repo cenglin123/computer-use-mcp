@@ -43,6 +43,38 @@ def _finished_task(
     return task_session.finish_task(task_id, summary=summary)
 
 
+def _candidate(
+    episode_id: str,
+    *,
+    action: str,
+    fingerprint: str,
+) -> dict:
+    return {
+        "schema_version": 1,
+        "episode_id": episode_id,
+        "card_id": f"card-{episode_id}",
+        "type": "workflow",
+        "status": "candidate",
+        "title": "成功工作流：保存记事本文档",
+        "keywords": ["save"],
+        "applicable_preconditions": ["在 Windows 记事本保存文档"],
+        "recommended_action": action,
+        "content": action,
+        "fingerprint": fingerprint,
+        "topic_key": "save-notepad",
+        "evidence_count": 1,
+    }
+
+
+def _write_candidate(candidate: dict) -> Path:
+    path = (
+        memory.ensure_memory_dirs()["candidates"]
+        / f"{candidate['card_id']}-{candidate['episode_id']}.json"
+    )
+    memory.audit_store.write_json_atomic(path, candidate)
+    return path
+
+
 def test_finish_task_captures_immutable_episode_and_queue(memory_env) -> None:
     finished = _finished_task()
     episode_path = Path(finished["memory_capture"]["episode_path"])
@@ -147,6 +179,87 @@ def test_worker_promotes_only_after_two_matching_episodes(memory_env) -> None:
     assert set(active["evidence_episode_ids"]) == {first["task_id"], second["task_id"]}
 
 
+def test_fuzzy_candidate_merge_accepts_paraphrase(memory_env) -> None:
+    worker = memory.CurationWorker(worker_id="semantic")
+    first = _candidate(
+        "ep-1",
+        action="使用 Ctrl+S 保存并检查文件存在",
+        fingerprint="fp-1",
+    )
+    second = _candidate(
+        "ep-2",
+        action="使用 Ctrl+S 保存，然后检查文件存在",
+        fingerprint="fp-2",
+    )
+    _write_candidate(first)
+    _write_candidate(second)
+
+    assert memory.candidate_relation(first, second) == "match"
+    worker._maybe_promote(second)
+
+    active_paths = list(memory.ensure_memory_dirs()["active"].glob("*.json"))
+    assert len(active_paths) == 1
+    active = json.loads(active_paths[0].read_text(encoding="utf-8"))
+    assert active["evidence_count"] == 2
+
+    third = _candidate(
+        "ep-3",
+        action="使用 Ctrl+S 保存并检查文件是否存在",
+        fingerprint="fp-3",
+    )
+    _write_candidate(third)
+    worker._maybe_promote(third)
+
+    assert len(list(memory.ensure_memory_dirs()["active"].glob("*.json"))) == 1
+    active = json.loads(active_paths[0].read_text(encoding="utf-8"))
+    assert active["evidence_count"] == 3
+
+
+def test_fuzzy_candidate_merge_keeps_ambiguous_action_separate(memory_env) -> None:
+    first = _candidate(
+        "ep-1",
+        action="使用 Ctrl+S 保存文件并检查磁盘文件存在",
+        fingerprint="ambiguous-1",
+    )
+    second = _candidate(
+        "ep-2",
+        action="使用 Ctrl+S 保存文件后检查窗口标题",
+        fingerprint="ambiguous-2",
+    )
+    _write_candidate(first)
+    _write_candidate(second)
+
+    assert memory.candidate_relation(first, second) == "ambiguous"
+    memory.CurationWorker()._maybe_promote(second)
+    assert list(memory.ensure_memory_dirs()["active"].glob("*.json")) == []
+
+
+def test_manual_promote_records_route_evidence_and_audit(memory_env) -> None:
+    candidate = _candidate(
+        "ep-reviewed",
+        action="人工确认后保存并验证文件",
+        fingerprint="manual-fp",
+    )
+    path = _write_candidate(candidate)
+
+    card = memory.promote_candidate(candidate["card_id"])
+
+    assert card["curation_route"] == "manual_approval"
+    assert card["evidence_count"] == 1
+    promoted = json.loads(path.read_text(encoding="utf-8"))
+    assert promoted["status"] == "promoted"
+    assert promoted["merged_into"] == card["card_id"]
+    audit = (memory.memory_root() / "audit.jsonl").read_text(encoding="utf-8")
+    assert "candidate_promoted_manual" in audit
+
+    from scripts import curator
+
+    args = curator.build_parser().parse_args(
+        ["promote", candidate["card_id"], "--yes"]
+    )
+    assert args.yes is True
+
+
 def test_recovered_task_becomes_workflow_candidate(memory_env) -> None:
     task_id = task_session.start_task("recover after exploration")["task_id"]
     task_session.register_trace(task_id, "trace-failed", kind="atomic", tool="click")
@@ -197,7 +310,7 @@ def test_retrieval_injects_active_memory_and_filters_contested(memory_env) -> No
     assert result["warnings"][0]["card_id"] == "mem-contested"
 
 
-def test_contradictory_candidate_contests_active_card(memory_env) -> None:
+def test_fuzzy_candidate_merge_marks_conflicting_action(memory_env) -> None:
     worker = memory.CurationWorker(worker_id="test")
     _finished_task(summary="使用 Ctrl+S 后核验文件")
     worker.process_one()
@@ -264,8 +377,17 @@ def test_retracted_card_is_not_reactivated_by_new_matching_evidence(memory_env) 
     _finished_task()
     worker.process_one()
 
+    paraphrase = _candidate(
+        "ep-after-retract",
+        action="保存成功并完成验证",
+        fingerprint="different-after-retract",
+    )
+    _write_candidate(paraphrase)
+    worker._maybe_promote(paraphrase)
+
     card = json.loads(active_path.read_text(encoding="utf-8"))
     assert card["status"] == "retracted"
+    assert len(list(memory.ensure_memory_dirs()["active"].glob("*.json"))) == 1
 
 
 def test_missing_index_is_rebuilt_from_active_json(memory_env) -> None:
@@ -390,6 +512,52 @@ def test_process_enrichment_does_not_retain_step_results(memory_env, monkeypatch
     assert "private window text" not in serialized
     assert "secret" not in serialized
     assert enriched["process_summary"]["tool_sequence"] == ["get_ui_snapshot"]
+
+
+def test_enrichment_marks_only_repeated_signal_as_suspected_dead_loop(
+    memory_env, monkeypatch
+) -> None:
+    from computer_use import review
+
+    monkeypatch.setattr(
+        review,
+        "review_task",
+        lambda trace_id, detail: {
+            "summary": {"total_steps": 4, "retry_steps": 3},
+            "error_distribution": {"timeout": 3},
+            "steps": [],
+        },
+    )
+
+    enriched = memory.CurationWorker()._enrich_episode({"trace_ids": ["trace-1"]})
+
+    assert enriched["suspected_termination_reason"] == "dead_loop"
+
+    monkeypatch.setattr(
+        review,
+        "review_task",
+        lambda trace_id, detail: {
+            "summary": {"total_steps": 1, "retry_steps": 0},
+            "error_distribution": {"timeout": 1},
+            "steps": [],
+        },
+    )
+    ordinary = memory.CurationWorker()._enrich_episode({"trace_ids": ["trace-2"]})
+    assert "suspected_termination_reason" not in ordinary
+
+    monkeypatch.setattr(
+        review,
+        "review_task",
+        lambda trace_id, detail: {
+            "summary": {"total_steps": 3, "retry_steps": 3},
+            "error_distribution": {},
+            "steps": [],
+        },
+    )
+    retry_only = memory.CurationWorker()._enrich_episode(
+        {"trace_ids": ["trace-3"]}
+    )
+    assert retry_only["suspected_termination_reason"] == "dead_loop"
 
 
 def test_fts5_self_test_and_degraded_status(memory_env, monkeypatch) -> None:

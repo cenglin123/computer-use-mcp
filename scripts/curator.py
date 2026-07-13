@@ -45,6 +45,7 @@ CURATION_DIR = Path.home() / ".computer-use" / "curations"
 COST_LOG_PATH = Path.home() / ".computer-use" / "curator_cost_log.jsonl"
 MEMORY_PATH = Path.cwd() / ".agents" / "memory" / "MEMORY.md"
 EXPORT_SECTION_HEADING = "## 自动导出的运行记忆"
+EXPORT_REWRITE_PLACEHOLDER = "<请在 proposal.updated_content 中改写为不含敏感信息的概括>"
 
 # Rough pricing estimate (USD per 1M tokens) for common models.
 # Keyed by model prefix; unknown models fall back to DEFAULT_COST_RATE.
@@ -622,22 +623,16 @@ def _write_text_atomic(path: Path, content: str) -> None:
 
 
 def _export_block(card: dict[str, Any], entry_id: str) -> str:
-    from computer_use.curation.sanitize import sanitize_for_external
-
-    sanitized = sanitize_for_external(card)
-    assert isinstance(sanitized, dict)
-    title = str(sanitized.get("title") or sanitized["card_id"])
-    action = str(sanitized.get("recommended_action") or sanitized.get("content") or "")
-    preconditions = sanitized.get("applicable_preconditions") or []
-    evidence = int(sanitized.get("evidence_count", 0))
+    evidence = int(card.get("evidence_count", 0))
     return "\n".join(
         [
             f"<!-- memory-export:{entry_id}:start -->",
-            f"### {title}",
+            f"### 待人工改写的运行记忆 {card['card_id']}",
             "",
-            f"- 建议动作：{action}",
-            f"- 适用前提：{'；'.join(str(item) for item in preconditions) or '未声明'}",
+            f"- 类型：{card.get('type', 'unknown')}",
             f"- 本地证据数：{evidence}",
+            f"- 置信度：{float(card.get('confidence', 0.0)):.2f}",
+            f"- 安全文案：{EXPORT_REWRITE_PLACEHOLDER}",
             f"<!-- memory-export:{entry_id}:end -->",
         ]
     )
@@ -691,15 +686,21 @@ def propose_card_export(
     return proposal
 
 
-def apply_card_export(proposal: dict[str, Any]) -> str:
+def apply_card_export(
+    proposal: dict[str, Any], *, privacy_reviewed: bool = False
+) -> str:
     """Atomically apply a proposal if MEMORY.md did not change since preview."""
     from computer_use import memory
 
+    if not privacy_reviewed:
+        raise RuntimeError("export requires an explicit privacy review")
     memory_path = Path(str(proposal["memory_path"]))
     current = memory_path.read_text(encoding="utf-8")
     if _text_hash(current) != proposal["expected_sha256"]:
         raise RuntimeError("MEMORY.md changed after proposal; generate a new proposal")
     updated = str(proposal["updated_content"])
+    if EXPORT_REWRITE_PLACEHOLDER in updated:
+        raise RuntimeError("replace the safe-text placeholder before export")
     card_path = memory.ensure_memory_dirs()["active"] / f"{proposal['card_id']}.json"
     current_card_text = card_path.read_text(encoding="utf-8")
     if _text_hash(current_card_text) != proposal["expected_card_sha256"]:
@@ -1378,10 +1379,24 @@ def _cmd_export(args: argparse.Namespace) -> None:
     if args.proposal is None:
         raise SystemExit("confirmed export requires --proposal from a reviewed propose run")
     try:
-        entry_id = apply_card_export(proposal)
+        entry_id = apply_card_export(
+            proposal, privacy_reviewed=args.privacy_reviewed
+        )
     except RuntimeError as exc:
         raise SystemExit(str(exc)) from exc
     print(f"Exported {args.card_id} as {entry_id}")
+
+
+def _cmd_promote(args: argparse.Namespace) -> None:
+    from computer_use import memory
+
+    if not args.yes:
+        raise SystemExit("manual promotion requires --yes")
+    try:
+        card = memory.promote_candidate(args.card_id)
+    except (FileNotFoundError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    print(f"Promoted {args.card_id} into {card['card_id']}")
 
 
 def _cmd_revert_export(args: argparse.Namespace) -> None:
@@ -1713,7 +1728,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_export.add_argument("card_id", help="Active memory card ID")
     p_export.add_argument("--proposal", type=Path, help="Reviewed proposal JSON")
     p_export.add_argument("--yes", action="store_true", help="Confirm the reviewed diff")
+    p_export.add_argument(
+        "--privacy-reviewed",
+        action="store_true",
+        help="Confirm the rewritten text contains no sensitive information",
+    )
     p_export.set_defaults(func=_cmd_export)
+
+    p_promote = sub.add_parser("promote", help="Manually promote a reviewed L1 candidate")
+    p_promote.add_argument("card_id", help="Candidate card ID")
+    p_promote.add_argument("--yes", action="store_true", help="Confirm manual promotion")
+    p_promote.set_defaults(func=_cmd_promote)
 
     p_revert = sub.add_parser("revert", help="Revert one anchored memory export")
     p_revert.add_argument("entry_id", help="Export entry ID")
@@ -1733,7 +1758,9 @@ def main(argv: list[str] | None = None) -> None:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command in {"judge", "apply", "test", "propose", "export", "revert"}:
+    if args.command in {
+        "judge", "apply", "test", "propose", "export", "promote", "revert"
+    }:
         args.func(args)
     else:
         # Default: curate mode

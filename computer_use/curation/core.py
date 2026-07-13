@@ -203,8 +203,18 @@ def evaluate_episode(
     termination = str(episode.get("termination_reason") or "unknown")
     suspected_termination = str(episode.get("suspected_termination_reason") or "")
     trace_count = int(episode.get("trace_count") or 0)
-    failed_trace_count = int(episode.get("failed_trace_count") or 0)
     segments = _closed_segments(episode)
+    errors = episode.get("error_distribution")
+    if not isinstance(errors, Mapping):
+        errors = {}
+    repeated_error = max(
+        (
+            int(count)
+            for count in errors.values()
+            if isinstance(count, (int, float))
+        ),
+        default=0,
+    ) >= 3
 
     if evidence == "raw" or (trace_count <= 0 and not segments):
         return CurationResult("skipped", "insufficient_evidence")
@@ -216,22 +226,36 @@ def evaluate_episode(
             build_candidate(episode, "workflow"),
         )
 
-    if (
-        termination == "dead_loop"
-        or suspected_termination == "dead_loop"
-        or outcome == "failed"
-        or segments
-    ):
-        reason = (
-            "suspected_dead_loop"
-            if suspected_termination == "dead_loop" and termination != "dead_loop"
-            else "closed_incident_evidence"
-        )
+    if termination == "dead_loop":
         return CurationResult(
             "candidate",
-            reason,
+            "explicit_dead_loop",
             build_candidate(episode, "incident"),
         )
+
+    if segments:
+        return CurationResult(
+            "candidate",
+            "closed_incident_evidence",
+            build_candidate(episode, "incident"),
+        )
+
+    if suspected_termination == "dead_loop":
+        return CurationResult(
+            "candidate",
+            "suspected_dead_loop",
+            build_candidate(episode, "incident"),
+        )
+
+    if outcome == "failed" and repeated_error:
+        return CurationResult(
+            "candidate",
+            "repeated_failure",
+            build_candidate(episode, "incident"),
+        )
+
+    if outcome == "failed":
+        return CurationResult("skipped", "unconfirmed_failure")
 
     if outcome == "partial" or termination in {"cancel", "manual"}:
         return CurationResult("skipped", "interrupted_without_closed_segment")

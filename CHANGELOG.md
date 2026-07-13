@@ -13,6 +13,15 @@
 #### 变更内容
 - 显式 task 结束时可选冻结不可变 episode，由带租约的后台 worker 读取脱敏 trace 复盘、生成候选，并以双 episode 一致证据晋升本地 active 记忆；新增中文 bigram/FTS5 检索、冲突/衰减/撤回、损坏索引重建和 stale recovery。功能默认关闭，standalone 不沉淀，finish 同步路径不调用 LLM。curator 新增绑定 proposal 的显式导出与可恢复撤销；同时修复记忆审计目录及 SQLite 标准库误报。启用方需配置 memory.enabled，检索另开 memory.retrieval；仓库 MEMORY.md 不会被自动写入。
 
+### fix: 收紧自动复盘记忆的语义、隐私与失败门控
+
+#### 变更内容
+- 候选改用本地可解释相似度区分同义、模糊和冲突，新增带审计链的人工晋升并阻止撤回卡被同义证据复活；远程 evaluator 改为固定统计白名单，仓库导出改为人工改写占位符并要求隐私确认；普通失败仅在明确 dead loop、闭合片段或重复错误证据下形成 incident。同步纠正原计划中未实测的冷启动 degraded 与检索质量验收状态。
+
+#### 迁移影响
+- 仓库记忆导出命令新增 --privacy-reviewed；旧脚本需先改写 proposal.updated_content，再带 --privacy-reviewed --yes。
+
+
 ---
 
 ## 2026-07-13

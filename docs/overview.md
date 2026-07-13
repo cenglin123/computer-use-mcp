@@ -112,7 +112,7 @@ MCP 客户端（如 Claude Desktop、Codex、Kimi Code 或其他支持 stdio MCP
 ### 为什么自动复盘采用 episode → candidate → active 分级闭环
 
 - **场景**：完整成功过程值得复用，但用户为逃离死循环而中断的任务也可能包含已验证的局部失败经验；仅按任务最终状态全收或全丢都会损失信息或引入噪声。
-- **选择**：`finish_task` 只同步冻结不可变 episode 并入 SQLite 队列；后台 worker 用确定性门控提取 L1 candidate，只有两个不同 episode 的同指纹证据才晋升为本地 L2 active。中断任务必须提供闭合的 `trial/result/verification/conclusion` segment；裸中断不策展。执行前用中文 bigram + FTS5 检索 active 卡，冲突、撤回或低证据卡不注入。
+- **选择**：`finish_task` 只同步冻结不可变 episode 并入 SQLite 队列；后台 worker 用确定性门控提取 L1 candidate。完整成功可形成 workflow；失败只有明确 dead loop、闭合的 `trial/result/verification/conclusion` segment、重复错误信号或低置信 suspected dead loop 才形成 incident。两个不同 episode 的候选经本地 token Jaccard 确认为同义后晋升为 L2 active；模糊动作保持独立，矛盾动作标记 contested。经人工复核的单候选也可显式晋升并留下审计记录。执行前用中文 bigram + FTS5 检索 active 卡，冲突、撤回或低证据卡不注入。
 - **取舍**：增加本地 JSON 和可重建 SQLite 索引，但结束任务的同步路径不等待 LLM；所有功能默认关闭。仓库级 MEMORY.md 仍需 curator 显式预览和确认，避免运行数据自动污染版本库。
 
 ### 为什么复合工具只依赖 UIA 并在失败时返回结构化错误

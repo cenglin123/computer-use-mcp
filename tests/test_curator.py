@@ -38,21 +38,31 @@ def export_env(tmp_path: Path, monkeypatch):
     return memory_path
 
 
+def _reviewed_proposal(memory_path: Path) -> dict:
+    proposal = curator.propose_card_export("mem-export", memory_path)
+    proposal["updated_content"] = proposal["updated_content"].replace(
+        curator.EXPORT_REWRITE_PLACEHOLDER,
+        "重复操作无进展时停止，并检查当前界面状态。",
+    )
+    return proposal
+
+
 def test_propose_is_redacted_and_does_not_write(export_env: Path) -> None:
     before = export_env.read_text(encoding="utf-8")
 
     proposal = curator.propose_card_export("mem-export", export_env)
 
     assert export_env.read_text(encoding="utf-8") == before
-    assert "<USER_DIR>" in proposal["diff"]
+    assert curator.EXPORT_REWRITE_PLACEHOLDER in proposal["diff"]
     assert "alice" not in proposal["diff"]
+    assert "停止重复点击" not in proposal["diff"]
     assert proposal["entry_id"].startswith("entry-")
 
 
 def test_export_is_anchored_idempotent_and_marks_card(export_env: Path) -> None:
-    proposal = curator.propose_card_export("mem-export", export_env)
+    proposal = _reviewed_proposal(export_env)
 
-    entry_id = curator.apply_card_export(proposal)
+    entry_id = curator.apply_card_export(proposal, privacy_reviewed=True)
 
     content = export_env.read_text(encoding="utf-8")
     assert content.count(f"memory-export:{entry_id}:start") == 1
@@ -64,37 +74,41 @@ def test_export_is_anchored_idempotent_and_marks_card(export_env: Path) -> None:
     assert card["exported"] is True
     second = curator.propose_card_export("mem-export", export_env)
     assert second["diff"] == ""
-    assert curator.apply_card_export(second) == entry_id
+    second["updated_content"] = second["updated_content"].replace(
+        curator.EXPORT_REWRITE_PLACEHOLDER,
+        "重复操作无进展时停止，并检查当前界面状态。",
+    )
+    assert curator.apply_card_export(second, privacy_reviewed=True) == entry_id
     assert export_env.read_text(encoding="utf-8").count(
         f"memory-export:{entry_id}:start"
     ) == 1
 
 
 def test_export_refuses_concurrent_memory_change(export_env: Path) -> None:
-    proposal = curator.propose_card_export("mem-export", export_env)
+    proposal = _reviewed_proposal(export_env)
     export_env.write_text(
         export_env.read_text(encoding="utf-8") + "\n外部修改\n",
         encoding="utf-8",
     )
 
     with pytest.raises(RuntimeError, match="changed after proposal"):
-        curator.apply_card_export(proposal)
+        curator.apply_card_export(proposal, privacy_reviewed=True)
 
 
 def test_export_refuses_concurrent_source_card_change(export_env: Path) -> None:
-    proposal = curator.propose_card_export("mem-export", export_env)
+    proposal = _reviewed_proposal(export_env)
     card_path = memory.ensure_memory_dirs()["active"] / "mem-export.json"
     card = json.loads(card_path.read_text(encoding="utf-8"))
     card["contested"] = True
     memory.write_active_card(card)
 
     with pytest.raises(RuntimeError, match="source memory card changed"):
-        curator.apply_card_export(proposal)
+        curator.apply_card_export(proposal, privacy_reviewed=True)
 
 
 def test_revert_removes_only_requested_anchor(export_env: Path) -> None:
     entry_id = curator.apply_card_export(
-        curator.propose_card_export("mem-export", export_env)
+        _reviewed_proposal(export_env), privacy_reviewed=True
     )
 
     assert curator.revert_card_export(entry_id, export_env) is True
@@ -115,19 +129,23 @@ def test_export_cli_binds_confirmation_to_saved_proposal(tmp_path: Path) -> None
         ["propose", "mem-card", "--output", str(proposal_path)]
     )
     export_args = curator.build_parser().parse_args(
-        ["export", "mem-card", "--proposal", str(proposal_path), "--yes"]
+        [
+            "export", "mem-card", "--proposal", str(proposal_path), "--yes",
+            "--privacy-reviewed",
+        ]
     )
 
     assert propose_args.output == proposal_path
     assert export_args.proposal == proposal_path
     assert export_args.yes is True
+    assert export_args.privacy_reviewed is True
 
 
 def test_revert_repairs_card_state_when_anchor_was_already_removed(
     export_env: Path,
 ) -> None:
     entry_id = curator.apply_card_export(
-        curator.propose_card_export("mem-export", export_env)
+        _reviewed_proposal(export_env), privacy_reviewed=True
     )
     content = export_env.read_text(encoding="utf-8")
     content = curator.re.sub(
@@ -146,3 +164,14 @@ def test_revert_repairs_card_state_when_anchor_was_already_removed(
         )
     )
     assert card["exported"] is False
+
+
+def test_export_requires_privacy_review_and_defaults_to_placeholders(
+    export_env: Path,
+) -> None:
+    proposal = curator.propose_card_export("mem-export", export_env)
+
+    with pytest.raises(RuntimeError, match="privacy review"):
+        curator.apply_card_export(proposal)
+    with pytest.raises(RuntimeError, match="placeholder"):
+        curator.apply_card_export(proposal, privacy_reviewed=True)

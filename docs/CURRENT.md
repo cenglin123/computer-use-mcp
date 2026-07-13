@@ -6,5 +6,3 @@
 ## 当前任务
 
 无。
-
-最近完成：自动复盘、分级记忆沉淀与执行前检索注入；计划归档于 `docs/plans/completed/20260713-automatic-retrospective-memory-loop.md`。

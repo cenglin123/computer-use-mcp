@@ -85,6 +85,57 @@ def cjk_bigram(value: str) -> list[str]:
     return tokens
 
 
+def _token_jaccard(left: str, right: str) -> float:
+    left_tokens = set(cjk_bigram(left))
+    right_tokens = set(cjk_bigram(right))
+    if not left_tokens or not right_tokens:
+        return 0.0
+    return len(left_tokens & right_tokens) / len(left_tokens | right_tokens)
+
+
+def _candidate_context(candidate: dict[str, Any]) -> str:
+    preconditions = candidate.get("applicable_preconditions") or []
+    if isinstance(preconditions, str):
+        preconditions = [preconditions]
+    goal_pattern = candidate.get("goal_pattern")
+    if goal_pattern:
+        preconditions = [*preconditions, goal_pattern]
+    keywords = candidate.get("keywords") or []
+    if isinstance(keywords, str):
+        keywords = [keywords]
+    return " ".join(
+        [
+            str(candidate.get("type") or ""),
+            str(candidate.get("title") or ""),
+            *(str(item) for item in keywords),
+            *(str(item) for item in preconditions),
+        ]
+    )
+
+
+def candidate_relation(left: dict[str, Any], right: dict[str, Any]) -> str:
+    """Classify two memory records using deterministic semantic thresholds."""
+
+    if left.get("fingerprint") and left.get("fingerprint") == right.get("fingerprint"):
+        return "match"
+    if left.get("type") != right.get("type"):
+        return "different"
+    context_score = _token_jaccard(
+        _candidate_context(left), _candidate_context(right)
+    )
+    action_score = _token_jaccard(
+        str(left.get("recommended_action") or ""),
+        str(right.get("recommended_action") or ""),
+    )
+    if context_score >= 0.65 and action_score >= 0.55:
+        return "match"
+    if context_score >= 0.65 and action_score < 0.35:
+        return "conflict"
+    if context_score >= 0.65:
+        return "ambiguous"
+    return "different"
+
+
 def serialize_search_text(value: str) -> str:
     """Serialize tokens with the U+0020 boundary expected by FTS5 unicode61."""
     return " ".join(cjk_bigram(value))
@@ -568,6 +619,163 @@ def write_active_card(card: dict[str, Any]) -> Path:
     return path
 
 
+def _candidate_files() -> list[tuple[Path, dict[str, Any]]]:
+    records: list[tuple[Path, dict[str, Any]]] = []
+    for path in ensure_memory_dirs()["candidates"].glob("*.json"):
+        try:
+            item = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        records.append((path, item))
+    return records
+
+
+def _matching_active_card(candidate: dict[str, Any]) -> dict[str, Any] | None:
+    for path in ensure_memory_dirs()["active"].glob("*.json"):
+        try:
+            card = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (
+            card.get("status") == "active"
+            and not card.get("contested")
+            and candidate_relation(card, candidate) == "match"
+        ):
+            return card
+    return None
+
+
+def _promote_candidate_group(
+    representative: dict[str, Any],
+    matching: list[tuple[Path, dict[str, Any]]],
+    *,
+    route: str,
+) -> dict[str, Any] | None:
+    group_candidates = [representative, *(item for _, item in matching)]
+    episode_ids = sorted(
+        {
+            str(item.get("episode_id"))
+            for _, item in matching
+            if item.get("episode_id")
+        }
+    )
+    for path in ensure_memory_dirs()["active"].glob("*.json"):
+        try:
+            prior = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if prior.get("status") not in {"retracted", "superseded"}:
+            continue
+        if any(
+            candidate_relation(prior, item) == "match"
+            for item in group_candidates
+        ):
+            append_audit(
+                "promotion_blocked_by_status",
+                card_id=prior["card_id"],
+                status=prior.get("status"),
+            )
+            return None
+    existing = next(
+        (
+            card
+            for candidate in group_candidates
+            if (card := _matching_active_card(candidate)) is not None
+        ),
+        None,
+    )
+    if existing is not None:
+        episode_ids = sorted(
+            set(existing.get("evidence_episode_ids", [])) | set(episode_ids)
+        )
+        card = dict(existing)
+        card["evidence_episode_ids"] = episode_ids
+        card["evidence_count"] = len(episode_ids)
+        card["confidence"] = min(0.95, 0.6 + 0.1 * len(episode_ids))
+        card["promotion_routes"] = sorted(
+            set(card.get("promotion_routes", [])) | {route}
+        )
+        if route == "manual_approval":
+            card["curation_route"] = route
+        card["updated_at"] = _now()
+    else:
+        digest = hashlib.sha256(
+            str(representative["fingerprint"]).encode("utf-8")
+        ).hexdigest()[:16]
+        existing_path = ensure_memory_dirs()["active"] / f"mem-{digest}.json"
+        if existing_path.exists():
+            prior = json.loads(existing_path.read_text(encoding="utf-8"))
+            if prior.get("status") in {"retracted", "superseded"}:
+                append_audit(
+                    "promotion_blocked_by_status",
+                    card_id=prior["card_id"],
+                    status=prior.get("status"),
+                )
+                return None
+        card = {
+            "schema_version": 1,
+            "card_id": f"mem-{digest}",
+            "type": representative["type"],
+            "status": "active",
+            "title": representative["title"],
+            "goal_pattern": (
+                representative.get("applicable_preconditions") or [""]
+            )[0],
+            "keywords": representative.get("keywords", []),
+            "recommended_action": representative["recommended_action"],
+            "content": representative.get("content", ""),
+            "applicable_preconditions": representative.get(
+                "applicable_preconditions", []
+            ),
+            "fingerprint": representative["fingerprint"],
+            "topic_key": representative["topic_key"],
+            "evidence_count": len(episode_ids),
+            "evidence_episode_ids": episode_ids,
+            "confidence": min(0.95, 0.6 + 0.1 * len(episode_ids)),
+            "contested": False,
+            "curation_route": route,
+            "promotion_routes": [route],
+            "created_at": _now(),
+            "updated_at": _now(),
+        }
+    write_active_card(card)
+    for path, item in matching:
+        item["status"] = "promoted"
+        item["promoted_at"] = _now()
+        item["merged_into"] = card["card_id"]
+        audit_store.write_json_atomic(path, item)
+    return card
+
+
+def promote_candidate(candidate_id: str) -> dict[str, Any]:
+    """Manually promote one reviewed L1 candidate with an audit trail."""
+
+    selected = [
+        (path, item)
+        for path, item in _candidate_files()
+        if item.get("card_id") == candidate_id
+    ]
+    if not selected:
+        raise FileNotFoundError(candidate_id)
+    if any(item.get("contested") for _, item in selected):
+        raise ValueError("contested candidate cannot be promoted")
+    representative = selected[0][1]
+    card = _promote_candidate_group(
+        representative,
+        selected,
+        route="manual_approval",
+    )
+    if card is None:
+        raise ValueError("candidate promotion is blocked by prior card status")
+    append_audit(
+        "candidate_promoted_manual",
+        candidate_id=candidate_id,
+        card_id=card["card_id"],
+        episode_ids=card.get("evidence_episode_ids", []),
+    )
+    return card
+
+
 def retract_card(card_id: str, reason: str) -> dict[str, Any]:
     """Retract an active card while preserving its evidence and audit history."""
     path = ensure_memory_dirs()["active"] / f"{card_id}.json"
@@ -739,6 +947,10 @@ class CurationWorker:
             "retry_steps": retry_steps,
             "tool_sequence": tool_sequence[-12:],
         }
+        if (
+            retry_steps >= 3 or max(error_distribution.values(), default=0) >= 3
+        ) and not enriched.get("suspected_termination_reason"):
+            enriched["suspected_termination_reason"] = "dead_loop"
         return enriched
 
     def _mark_conflicts(self, candidate: dict[str, Any]) -> bool:
@@ -748,11 +960,9 @@ class CurationWorker:
                 card = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if (
-                card.get("status") == "active"
-                and card.get("topic_key") == candidate.get("topic_key")
-                and card.get("fingerprint") != candidate.get("fingerprint")
-            ):
+            if card.get("status") == "active" and candidate_relation(
+                card, candidate
+            ) == "conflict":
                 card["contested"] = True
                 card["contested_reason"] = "contradictory_candidate"
                 card["contradicts"] = sorted(
@@ -788,58 +998,23 @@ class CurationWorker:
             )
 
     def _maybe_promote(self, candidate: dict[str, Any]) -> None:
-        paths = ensure_memory_dirs()
-        matching: list[dict[str, Any]] = []
-        for path in paths["candidates"].glob("*.json"):
-            try:
-                item = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if item.get("fingerprint") == candidate.get("fingerprint"):
-                matching.append(item)
+        matching = [
+            (path, item)
+            for path, item in _candidate_files()
+            if not item.get("contested")
+            and item.get("status") not in {"retracted"}
+            and candidate_relation(item, candidate) == "match"
+        ]
         episode_ids = sorted(
-            {str(item.get("episode_id")) for item in matching if item.get("episode_id")}
+            {
+                str(item.get("episode_id"))
+                for _, item in matching
+                if item.get("episode_id")
+            }
         )
         if len(episode_ids) < 2:
             return
-        digest = hashlib.sha256(
-            str(candidate["fingerprint"]).encode("utf-8")
-        ).hexdigest()[:16]
-        card = {
-            "schema_version": 1,
-            "card_id": f"mem-{digest}",
-            "type": candidate["type"],
-            "status": "active",
-            "title": candidate["title"],
-            "goal_pattern": (candidate.get("applicable_preconditions") or [""])[0],
-            "recommended_action": candidate["recommended_action"],
-            "content": candidate.get("content", ""),
-            "applicable_preconditions": candidate.get("applicable_preconditions", []),
-            "fingerprint": candidate["fingerprint"],
-            "topic_key": candidate["topic_key"],
-            "evidence_count": len(episode_ids),
-            "evidence_episode_ids": episode_ids,
-            "confidence": min(0.95, 0.6 + 0.1 * len(episode_ids)),
-            "contested": False,
-            "created_at": _now(),
-            "updated_at": _now(),
-        }
-        existing_path = paths["active"] / f"{card['card_id']}.json"
-        if existing_path.exists():
-            existing = json.loads(existing_path.read_text(encoding="utf-8"))
-            if existing.get("status") in {"retracted", "superseded"}:
-                append_audit(
-                    "promotion_blocked_by_status",
-                    card_id=card["card_id"],
-                    status=existing.get("status"),
-                )
-                return
-            card["created_at"] = existing.get("created_at", card["created_at"])
-            if existing.get("contested"):
-                card["contested"] = True
-                card["contested_reason"] = existing.get("contested_reason")
-                card["contradicts"] = existing.get("contradicts", [])
-        write_active_card(card)
+        _promote_candidate_group(candidate, matching, route="cross_episode")
 
     async def run(self, stop_event: asyncio.Event) -> None:
         try:

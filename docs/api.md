@@ -208,7 +208,7 @@ screenshot 保存 PNG 到本地并返回路径。读取该文件即可观察界�
 未传 `task_id` 的顶层调用会自动创建并结束 standalone task，这是兼容旧调用方的行为；需要跨调用复盘或向用户汇报证据时，应显式使用 `start_task` 返回的 `task_id`。
 
 - `start_task(goal)`：创建显式业务 task，返回 `task_id`、`status`、`task_path`，以及 `memory_retrieval`、`relevant_memories`、`memory_warnings`。启用检索后会按目标注入满足置信度和证据门槛的本地 active 记忆；禁用或索引降级不阻断任务。
-- `finish_task(task_id, summary?, cancel?, termination_reason?, evidence_completeness?, segments?)`：结束显式 task；最终状态由 trace 派生。中断任务仅当 `segments` 含完整 `trial/result/verification/conclusion` 闭环时才可形成候选经验。启用记忆后返回 `episode_id` 和 `memory_capture`；同步路径只写不可变 episode 并入队，不调用 LLM。
+- `finish_task(task_id, summary?, cancel?, termination_reason?, evidence_completeness?, segments?)`：结束显式 task；最终状态由 trace 派生。调用方明确标记 `termination_reason=dead_loop` 且存在 trace 证据时可形成 incident；其他中断只有 `segments` 含完整 `trial/result/verification/conclusion` 闭环，或异步复盘发现至少 3 次重试/同类错误时才形成候选经验。普通单次 failed/cancel/manual 不沉淀。启用记忆后返回 `episode_id` 和 `memory_capture`；同步路径只写不可变 episode 并入队，不调用 LLM。
 - `get_task(task_id)`：读取 task 元数据和 trace 归属列表。
 - `list_tasks(date?, status?, limit?)`：按创建时间倒序列出 task，可按本地业务日期和状态过滤。
 - `review_task_session(task_id, detail=False)`：聚合该 task 下所有 trace 的确定性复盘，输出 task 时间线、失败 trace、错误类型和实际存在的产物路径。`detail=True` 时每个 trace 的 review 中包含 `steps` 数组（透传 `review_task(detail=True)`）。MCP 分发直接委托 `review.review_task_session`，与 Python API 路径等价；CLI 仍默认输出紧凑复盘。
@@ -223,9 +223,9 @@ screenshot 保存 PNG 到本地并返回路径。读取该文件即可观察界�
 - 每个工具调用（包括 `batch` 子步骤和单独工具）都会写入结构化 trace，目录由 `config.yaml` 的 `trace_dir` 配置，默认 `~/.computer-use/traces/`。
 - 新 trace 按本地业务日期写入 `traces/YYYY/MM/DD/<trace_id>/`；旧 `<trace_dir>/<trace_id>/` 扁平布局保持只读兼容，不会被只读查询隐式迁移。
 - `tasks/YYYY/MM/DD/<task_id>/` 保存业务任务生命周期和 trace 归属文件；trace 的实际物理位置通过 locator 按 `trace_id` 解析。
-- `~/.computer-use/memory/episodes/` 保存不可变任务快照，`candidates/` 保存 L1 候选，`active/` 保存可检索 L2 事实源，`memory.db` 只保存队列、状态和可重建 FTS5 索引。相同候选需至少两个不同 episode 才自动晋升；冲突卡会标记 contested 并停止注入。
+- `~/.computer-use/memory/episodes/` 保存不可变任务快照，`candidates/` 保存 L1 候选，`active/` 保存可检索 L2 事实源，`memory.db` 只保存队列、状态和可重建 FTS5 索引。候选按情境与动作的本地 token Jaccard 分为同义、模糊和冲突；同义候选需至少两个不同 episode 才自动晋升，模糊候选保持独立，冲突卡标记 contested 并停止注入。经人工审阅可用 `curator promote <candidate_id> --yes` 晋升单候选，审计事件记录证据来源。
 
-`memory.enabled` 和 `memory.retrieval` 默认均为 `false`。仓库级 `.agents/memory/MEMORY.md` 永不由 `finish_task` 自动修改；只能通过 `scripts/curator.py propose/export/revert` 显式预览、保存绑定 proposal、确认和撤销。运行参数见 `config.example.yaml`。
+`memory.enabled` 和 `memory.retrieval` 默认均为 `false`。远程 evaluator 只接收结果枚举、计数、错误分布、工具序列和闭合片段数量，不接收 goal、summary、segment 或步骤自由文本。仓库级 `.agents/memory/MEMORY.md` 永不由 `finish_task` 自动修改；只能通过 `scripts/curator.py propose/export/revert` 生成无源卡自由文本的占位 proposal、人工改写、隐私确认和撤销。运行参数见 `config.example.yaml`。
 - `batch`、`run_task_plan` 和 `review_task` 直接返回 `trace_path`、`artifact_root` 和 `artifacts`。执行侧应以响应字段为证据，不扫描目录名推断状态。
 - 单条 trace 记录包含 `trace_id`、`step_index`、`tool`、`args`、`result`、`duration_ms`、`screenshot_path`、`ui_snapshot_path`、`error_kind`、`error_message`、`replayable`。
 - 当前 `error_kind` 取值：`safety_block` / `ui_not_found` / `stale_uid` / `timeout` / `fail_safe` / `invalid_tool` / `unknown`，未出错时为 `null`。

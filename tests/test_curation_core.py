@@ -46,30 +46,39 @@ def test_complete_success_creates_workflow_candidate() -> None:
     assert result.candidate["evidence_count"] == 1
 
 
-@pytest.mark.parametrize(
-    ("overrides", "reason"),
-    [
-        ({"outcome": "failed", "failed_trace_count": 1}, "closed_incident_evidence"),
-        (
-            {
-                "outcome": "partial",
-                "termination_reason": "dead_loop",
-                "evidence_completeness": "partial",
-                "failed_trace_count": 4,
-            },
-            "closed_incident_evidence",
-        ),
-    ],
-)
-def test_failure_or_dead_loop_creates_incident(
-    overrides: dict[str, Any], reason: str
-) -> None:
-    result = evaluate_episode(_episode(**overrides))
+def test_explicit_dead_loop_creates_incident() -> None:
+    result = evaluate_episode(
+        _episode(
+            outcome="partial",
+            termination_reason="dead_loop",
+            evidence_completeness="partial",
+            failed_trace_count=4,
+        )
+    )
 
     assert result.status == "candidate"
-    assert result.reason == reason
+    assert result.reason == "explicit_dead_loop"
     assert result.candidate is not None
     assert result.candidate["type"] == "incident"
+
+
+def test_failed_episode_requires_repeated_error() -> None:
+    single = evaluate_episode(
+        _episode(outcome="failed", failed_trace_count=1)
+    )
+
+    repeated = evaluate_episode(
+        _episode(
+            outcome="failed",
+            failed_trace_count=3,
+            error_distribution={"timeout": 3},
+        )
+    )
+
+    assert single.status == "skipped"
+    assert single.reason == "unconfirmed_failure"
+    assert repeated.status == "candidate"
+    assert repeated.reason == "repeated_failure"
 
 
 def test_cancel_without_closed_segment_is_not_promoted() -> None:
@@ -182,6 +191,48 @@ def test_sanitize_episode_drops_local_artifact_paths() -> None:
     assert "screenshot_paths" not in sanitized
 
 
+def test_external_payload_omits_all_free_text() -> None:
+    secret = "PRIVATE-CUSTOMER-PROJECT-ALPHA"
+    sanitized = sanitize_episode(
+        _episode(
+            goal=secret,
+            summary=secret,
+            error_distribution={secret: 1, "timeout": 2},
+            segments=[
+                {
+                    "trial": secret,
+                    "result": secret,
+                    "verification": secret,
+                    "conclusion": secret,
+                }
+            ],
+            process_summary={
+                "total_steps": 4,
+                "retry_steps": 1,
+                "tool_sequence": ["click", secret],
+                "final_result": secret,
+            },
+        )
+    )
+
+    assert secret not in str(sanitized)
+    assert set(sanitized) == {
+        "schema_version",
+        "outcome",
+        "termination_reason",
+        "suspected_termination_reason",
+        "evidence_completeness",
+        "trace_count",
+        "failed_trace_count",
+        "error_distribution",
+        "process_summary",
+        "closed_segment_count",
+    }
+    assert sanitized["closed_segment_count"] == 1
+    assert sanitized["error_distribution"] == {"timeout": 2}
+    assert sanitized["process_summary"]["tool_sequence"] == ["click", "unknown"]
+
+
 def test_default_never_calls_an_external_evaluator() -> None:
     ambiguous = _episode(outcome="unknown", evidence_completeness="partial")
     result = evaluate_episode(ambiguous)
@@ -226,7 +277,8 @@ def test_injected_llm_evaluator_receives_only_sanitized_episode() -> None:
     assert evaluator.received is not None
     assert "trace_paths" not in evaluator.received
     assert "screenshot_paths" not in evaluator.received
-    assert "alice" not in evaluator.received["goal"]
+    assert "goal" not in evaluator.received
+    assert "summary" not in evaluator.received
 
 
 def test_invalid_llm_response_is_rejected() -> None:

@@ -1,6 +1,6 @@
 # 自动复盘与任务记忆闭环改进计划
 
-> 状态：已完成 | 创建：2026-07-13 | 完成：2026-07-14
+> 状态：核心已完成，部分验收待补 | 创建：2026-07-13 | 首次完成：2026-07-14
 > 目标：从现有 task/trace/review/curator 演进为"任务结束后自动复盘、分级记忆沉淀、相似任务执行前检索注入"的闭环。
 
 ---
@@ -617,9 +617,9 @@ audit.py 路径修正是同批次独立小修，可单独回滚。
 - [x] finish_task 后 episode.json 同步生成、队列插入条目；生成失败不阻塞返回
 - [x] 确定性规则：全部正常 → L1 candidate；重复错误 → L1 incident；单条不升 L2
 - [x] start_task(goal=...) 返回 `relevant_memories` + `memory_retrieval.status`
-- [x] 索引未就绪时 status=degraded（含原因）；冷启动三种 fixture 就绪/损坏/缺失
+- [ ] 索引未就绪时 status=degraded（含原因）；冷启动三种 fixture 就绪/损坏/缺失（当前实现为同步自检/重建，未满足该原始语义）
 - [x] contested/superseded/retracted 不作为推荐注入；FTS 损坏恢复有效
-- [x] 离线检索质量 ≥8 组，recall@5 ≥ 0.6 & precision@5 ≥ 0.4
+- [ ] 离线检索质量 ≥8 组，recall@5 ≥ 0.6 & precision@5 ≥ 0.4（现有测试未计算量化指标）
 - [x] CJK bigram 纯函数测试覆盖长度 1/2/5、混合中英文/标点
 - [x] standalone 不产生 episode；重复 finish 不重复（哈希不匹配告警不覆盖）
 - [x] curator propose/export/apply/revert 经 pytest 验证

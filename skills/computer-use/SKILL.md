@@ -130,7 +130,7 @@ After `start_task`, every subsequent executable computer-use tool call must incl
 
 When memory retrieval is enabled, inspect `relevant_memories` and `memory_warnings` returned by `start_task` before acting. Apply a memory only when its preconditions still hold; it never overrides the current screen or safety checks.
 
-For an interrupted task, call `finish_task` with an honest `termination_reason` and `evidence_completeness`; only include genuinely closed segments containing `trial`, `result`, `verification`, and `conclusion`. Raw interruption data and standalone calls are intentionally not curated.
+For an interrupted task, call `finish_task` with an honest `termination_reason` and `evidence_completeness`. Use `termination_reason=dead_loop` only when the repeated loop is established by trace evidence; otherwise include only genuinely closed segments containing `trial`, `result`, `verification`, and `conclusion`. Raw interruption data, ordinary one-off failures, and standalone calls are intentionally not curated.
 
 ## Fast Path After Validation
 
