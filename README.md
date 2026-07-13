@@ -29,7 +29,7 @@ The server runs over stdio — no network ports. Point your MCP client at the ve
   "mcp": {
     "computer-use": {
       "command": ["D:\\path\\to\\.venv\\Scripts\\python.exe", "-m", "computer_use.mcp_server"],
-      "env": { "PYTHONUTF8": "1" },
+      "environment": { "PYTHONUTF8": "1" },
       "enabled": true,
       "type": "local"
     }

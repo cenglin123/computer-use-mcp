@@ -6,6 +6,15 @@
 - 当前工作状态写在 docs/CURRENT.md；CHANGELOG 只记录历史变更。
 -->
 
+## 2026-07-13
+
+### fix: OpenCode MCP 配置示例字段 env → environment
+
+#### 变更内容
+- README.md 中 OpenCode 配置示例使用 "env" 传递环境变量，但 OpenCode McpLocalConfig schema 要求字段名为 "environment" 且 additionalProperties 为 false，导致整条配置被静默忽略。已改为 "environment"，并在 postmortem-install.md 补充修复说明。
+
+---
+
 ## 2026-06-22
 
 ### docs: SAP fast-path recipe, skill update, and smoke test checklist
