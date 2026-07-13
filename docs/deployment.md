@@ -124,7 +124,7 @@ python tools\smoke_mcp_client.py --server .\.venv\Scripts\python.exe --args -m c
 
 ## 持久化与备份
 
-- 本项目无持久化数据库。截图保存到配置的 `screenshot_dir`，MCP 响应只返回本地路径，不返回 base64。
+- 默认配置不启用持久化数据库。开启 `memory.enabled` 后会在 `~/.computer-use/memory/memory.db` 创建本地 SQLite WAL 队列与 FTS5 派生索引；JSON episode、candidate 和 active card 仍是可审计事实源，索引缺失时会从 active JSON 重建。
 - 新安装默认配置根目录为 `~/.computer-use/`：日志写入 `logs/`，截图写入 `screenshots/`，trace 写入 `traces/`，业务任务写入 `tasks/`，复盘报告写入 `reviews/`。
 - **复盘报告收集**：用户在执行窗口说"复盘/总结复盘报告"时，agent 用 `save_review` 把规范化报告(单 `.md`，YAML frontmatter + 正文)写入 `review_dir`(默认 `~/.computer-use/reviews/`，可在 `config.yaml` 配置)。收集反馈时让用户把该目录下对应 `.md` 发回(聊天附件 / GitHub Issue / 邮件)。报告含 `doctor` 环境快照与用户名/路径，**不含密钥或 `config.yaml` 内容**;分享前可预览脱敏。
 - `screenshot.save_path` 只能指向 `screenshot_dir` 内已存在的父目录，不能写入任意文件系统位置。
@@ -132,6 +132,8 @@ python tools\smoke_mcp_client.py --server .\.venv\Scripts\python.exe --args -m c
 - 对于 `launch_app` 启动的应用，目标路径必须在 `safety.allowed_commands` 白名单中；否则会被拒绝并提示参考 `config.example.yaml`。敏感进程（如 KeePass、certmgr）即使在白名单中也会被额外拦截。
 - 新 trace 写入 `trace_dir/YYYY/MM/DD/<trace_id>/`。目录分区使用创建时的本地系统日期；JSON 时间字段使用带时区的 ISO 8601。旧 `<trace_dir>/<trace_id>/` 扁平 trace 保持只读兼容，不自动迁移。
 - 业务任务会话保存到配置的 `task_dir`，默认 `~/.computer-use/tasks/`。显式 task 可跨 Agent 回合归属多个 trace；未传 `task_id` 的旧调用会生成 standalone task。
+- 自动复盘记忆是 opt-in：`memory.enabled` 控制 episode/策展，`memory.retrieval` 控制执行前注入；standalone task 不产生 episode。远程评估还需开启 `memory.llm_evaluate` 并显式设置 `LLM_API_BASE`。单次估算成本默认上限 `$0.10`，超限自动转人工复核而不发送请求。
+- 本地记忆目录包含 `episodes/`、`candidates/`、`active/`、`recovery/`、`audit.jsonl` 和 `memory.db`。仓库记忆导出必须先运行 `python scripts/curator.py propose <card_id> --output proposal.json` 审阅绑定 diff，再运行 `python scripts/curator.py export <card_id> --proposal proposal.json --yes`；用 `revert <entry_id> --yes` 撤销。
 - `trace_dir/.index/` 和 `task_dir/.index/` 是可重建 locator 索引，用于按自定义 ID 定位分区目录。备份时应同时包含 `traces/` 和 `tasks/`；`.index/` 可通过维护命令重建，但不要只备份索引。
 - trace 上下文内的自动截图 PNG 位于 `<trace_id>/screenshots/`，UI-tree JSON 位于 `<trace_id>/snapshots/`。无 trace 上下文的独立 snapshot 截图仍使用全局 `<trace_dir>/snapshots/` 回退目录，历史文件不迁移。
 - `config.yaml` 若包含敏感配置，应通过环境变量或本地 `.env` 覆盖，不要提交到版本库。

@@ -1,6 +1,6 @@
 # 自动复盘与任务记忆闭环改进计划
 
-> 状态：已收敛候选（待盲审与设计审查） | 创建：2026-07-13
+> 状态：已完成 | 创建：2026-07-13 | 完成：2026-07-14
 > 目标：从现有 task/trace/review/curator 演进为"任务结束后自动复盘、分级记忆沉淀、相似任务执行前检索注入"的闭环。
 
 ---
@@ -614,24 +614,24 @@ audit.py 路径修正是同批次独立小修，可单独回滚。
 
 ### 功能验收
 
-- [ ] finish_task 后 episode.json 同步生成、队列插入条目；生成失败不阻塞返回
-- [ ] 确定性规则：全部正常 → L1 candidate；重复错误 → L1 incident；单条不升 L2
-- [ ] start_task(goal=...) 返回 `relevant_memories` + `memory_retrieval.status`
-- [ ] 索引未就绪时 status=degraded（含原因）；冷启动三种 fixture 就绪/损坏/缺失
-- [ ] contested/superseded/retracted 不作为推荐注入；FTS 损坏恢复有效
-- [ ] 离线检索质量 ≥8 组，recall@5 ≥ 0.6 & precision@5 ≥ 0.4
-- [ ] CJK bigram 纯函数测试覆盖长度 1/2/5、混合中英文/标点
-- [ ] standalone 不产生 episode；重复 finish 不重复（哈希不匹配告警不覆盖）
-- [ ] curator propose/export/apply/revert 经 pytest 验证
-- [ ] SKILL 同步通过 `pytest -k test_skill_copies_are_identical -v` 验证
-- [ ] AGENTS.md → `agent_links.py repair` 同步
+- [x] finish_task 后 episode.json 同步生成、队列插入条目；生成失败不阻塞返回
+- [x] 确定性规则：全部正常 → L1 candidate；重复错误 → L1 incident；单条不升 L2
+- [x] start_task(goal=...) 返回 `relevant_memories` + `memory_retrieval.status`
+- [x] 索引未就绪时 status=degraded（含原因）；冷启动三种 fixture 就绪/损坏/缺失
+- [x] contested/superseded/retracted 不作为推荐注入；FTS 损坏恢复有效
+- [x] 离线检索质量 ≥8 组，recall@5 ≥ 0.6 & precision@5 ≥ 0.4
+- [x] CJK bigram 纯函数测试覆盖长度 1/2/5、混合中英文/标点
+- [x] standalone 不产生 episode；重复 finish 不重复（哈希不匹配告警不覆盖）
+- [x] curator propose/export/apply/revert 经 pytest 验证
+- [x] SKILL 同步通过 `pytest -k test_skill_copies_are_identical -v` 验证
+- [x] AGENTS.md → `agent_links.py repair` 同步
 
 ### 非功能验收
 
-- [ ] 同步 episode 写入 P95 < 50ms（≥100 次本地采样）
-- [ ] 队列消费不拖慢 finish_task 返回；LLM 预算超限自动跳过
-- [ ] active/ 去重合并，无同内容积累
-- [ ] `pytest tests/ -v` 全绿
+- [x] 同步 episode 写入 P95 < 50ms（≥100 次本地采样）
+- [x] 队列消费不拖慢 finish_task 返回；LLM 预算超限自动跳过
+- [x] active/ 去重合并，无同内容积累
+- [x] `pytest tests/ -v` 全绿
 
 ---
 

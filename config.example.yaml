@@ -6,6 +6,22 @@ screenshot_dir: ~/.computer-use/screenshots
 trace_dir: ~/.computer-use/traces
 task_dir: ~/.computer-use/tasks
 
+# Automatic retrospective memory is opt-in. `enabled: false` keeps episode
+# capture, curation, and retrieval inactive for existing installations.
+memory:
+  enabled: false
+  episode_sync: true
+  queue_processing: true
+  llm_evaluate: false
+  retrieval: false
+  min_retrieval_confidence: 0.5
+  min_retrieval_evidence: 2
+  max_stale_hours: 24
+  queue_interval_seconds: 5
+  decay_interval_seconds: 86400
+  claim_lease_seconds: 60
+  max_retries: 3
+
 safety:
   # List of additional process names to treat as sensitive.
   sensitive_processes: []

@@ -562,6 +562,37 @@ TOOLS: list[Tool] = [
                 "task_id": {"type": "string"},
                 "summary": {"type": "string"},
                 "cancel": {"type": "boolean", "default": False},
+                "termination_reason": {
+                    "type": "string",
+                    "enum": [
+                        "normal",
+                        "cancel",
+                        "dead_loop",
+                        "crash",
+                        "stale",
+                        "manual",
+                    ],
+                    "description": "Authoritative structured reason for ending the task.",
+                },
+                "evidence_completeness": {
+                    "type": "string",
+                    "enum": ["complete", "segment_only", "partial", "raw"],
+                    "description": "How much of the task evidence is safe to curate.",
+                },
+                "segments": {
+                    "type": "array",
+                    "description": "Optional closed learning segments that remain valid even when the task is interrupted.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "trial": {"type": "string"},
+                            "result": {"type": "string"},
+                            "verification": {"type": "string"},
+                            "conclusion": {"type": "string"},
+                        },
+                        "additionalProperties": False,
+                    },
+                },
             },
             "required": ["task_id"],
         },

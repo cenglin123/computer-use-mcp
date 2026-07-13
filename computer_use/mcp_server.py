@@ -1016,6 +1016,9 @@ def _dispatch_tool(
                     args["task_id"],
                     summary=args.get("summary"),
                     cancel=args.get("cancel", False),
+                    termination_reason=args.get("termination_reason"),
+                    evidence_completeness=args.get("evidence_completeness"),
+                    segments=args.get("segments"),
                 )
             elif name == "get_task":
                 result = task_session.get_task(args["task_id"])
@@ -1830,12 +1833,51 @@ async def serve() -> None:
             return await _screenshot_result_content(result)
         return [TextContent(type="text", text=result)]
 
-    async with stdio_server() as (read_stream, write_stream):
-        await server.run(
-            read_stream,
-            write_stream,
-            server.create_initialization_options(),
-        )
+    memory_stop = None
+    memory_task = None
+    try:
+        from computer_use import memory, task_session
+
+        config = load_config().get("memory", {})
+        if config.get("enabled"):
+            memory.MemoryIndex().recover_if_corrupt()
+            memory.record_stale_orphans(
+                task_session.list_active_explicit_tasks(limit=1000)
+            )
+        if config.get("enabled") and config.get("queue_processing"):
+            evaluator = None
+            if config.get("llm_evaluate"):
+                from computer_use.curation.llm_client import evaluator_from_environment
+
+                evaluator = evaluator_from_environment()
+                if evaluator is None:
+                    logger.warning(
+                        "memory.llm_evaluate is enabled but LLM_API_BASE is not configured"
+                    )
+            memory_stop = asyncio.Event()
+            memory_task = asyncio.create_task(
+                memory.CurationWorker(evaluator=evaluator).run(memory_stop),
+                name="computer-use-memory-curation",
+            )
+    except Exception:
+        logger.exception("Failed to initialize memory subsystem")
+
+    try:
+        async with stdio_server() as (read_stream, write_stream):
+            await server.run(
+                read_stream,
+                write_stream,
+                server.create_initialization_options(),
+            )
+    finally:
+        if memory_stop is not None:
+            memory_stop.set()
+        if memory_task is not None:
+            try:
+                await asyncio.wait_for(memory_task, timeout=2.0)
+            except TimeoutError:
+                memory_task.cancel()
+                await asyncio.gather(memory_task, return_exceptions=True)
 
 
 def main() -> None:

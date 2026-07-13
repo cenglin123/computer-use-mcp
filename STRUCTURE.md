@@ -14,6 +14,7 @@
 | 运行时权限白名单设计 | [docs/plans/completed/runtime-permission-whitelist.md](docs/plans/completed/runtime-permission-whitelist.md) |
 | 裁剪区域标注设计 | [docs/plans/completed/crop-region-annotation.md](docs/plans/completed/crop-region-annotation.md) |
 | 统一视觉标注设计 | [docs/plans/completed/unified-visual-annotation.md](docs/plans/completed/unified-visual-annotation.md) |
+| 自动复盘与任务记忆闭环 | [docs/plans/completed/20260713-automatic-retrospective-memory-loop.md](docs/plans/completed/20260713-automatic-retrospective-memory-loop.md) |
 | SAP 快速路径设计 | [docs/plans/completed/cu-sap-fast-path-performance.md](docs/plans/completed/cu-sap-fast-path-performance.md) |
 | 收敛记录 | `.converge/done/`（各计划评议-收敛-审查完整链路）|
 | 本地配方（不追踪） | `docs/recipes/*.md`（`.gitignore` 排除，环境特定）|
@@ -24,6 +25,7 @@
 | trace 脱敏与 fail-safe 修复 | [docs/problems/bugfix/trace-redaction-failsafe.md](docs/problems/bugfix/trace-redaction-failsafe.md) |
 | batch 工具名与 trace 产物报告修复 | [docs/problems/bugfix/batch-tool-contract-and-artifact-reporting.md](docs/problems/bugfix/batch-tool-contract-and-artifact-reporting.md) |
 | task_dir 配置加载修复 | [docs/problems/bugfix/task-dir-config-not-loaded.md](docs/problems/bugfix/task-dir-config-not-loaded.md) |
+| 记忆审计目录拼写修复 | [docs/problems/bugfix/audit-memory-directory-typo.md](docs/problems/bugfix/audit-memory-directory-typo.md) |
 | OpenCode MCP 环境字段修复 | [docs/problems/bugfix/install-config-env-vs-environment.md](docs/problems/bugfix/install-config-env-vs-environment.md) |
 | 计划验收收口修复 | [docs/problems/bugfix/review-acceptance-hardening.md](docs/problems/bugfix/review-acceptance-hardening.md) |
 | 技能库论文参考 | [docs/refs/skillos-notes.md](docs/refs/skillos-notes.md) |

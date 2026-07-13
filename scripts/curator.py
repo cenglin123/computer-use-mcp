@@ -16,9 +16,12 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import difflib
+import hashlib
 import json
 import os
 import re
+import secrets
 import sys
 import time
 from dataclasses import dataclass
@@ -41,6 +44,7 @@ CONNECT_TIMEOUT_S = 10
 CURATION_DIR = Path.home() / ".computer-use" / "curations"
 COST_LOG_PATH = Path.home() / ".computer-use" / "curator_cost_log.jsonl"
 MEMORY_PATH = Path.cwd() / ".agents" / "memory" / "MEMORY.md"
+EXPORT_SECTION_HEADING = "## 自动导出的运行记忆"
 
 # Rough pricing estimate (USD per 1M tokens) for common models.
 # Keyed by model prefix; unknown models fall back to DEFAULT_COST_RATE.
@@ -602,6 +606,158 @@ def _rebuild_lesson_ranges(
         else:
             i += 1
     return ranges
+
+
+def _text_hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _write_text_atomic(path: Path, content: str) -> None:
+    temp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    with open(temp, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(content)
+        handle.flush()
+        os.fsync(handle.fileno())
+    temp.replace(path)
+
+
+def _export_block(card: dict[str, Any], entry_id: str) -> str:
+    from computer_use.curation.sanitize import sanitize_for_external
+
+    sanitized = sanitize_for_external(card)
+    assert isinstance(sanitized, dict)
+    title = str(sanitized.get("title") or sanitized["card_id"])
+    action = str(sanitized.get("recommended_action") or sanitized.get("content") or "")
+    preconditions = sanitized.get("applicable_preconditions") or []
+    evidence = int(sanitized.get("evidence_count", 0))
+    return "\n".join(
+        [
+            f"<!-- memory-export:{entry_id}:start -->",
+            f"### {title}",
+            "",
+            f"- 建议动作：{action}",
+            f"- 适用前提：{'；'.join(str(item) for item in preconditions) or '未声明'}",
+            f"- 本地证据数：{evidence}",
+            f"<!-- memory-export:{entry_id}:end -->",
+        ]
+    )
+
+
+def propose_card_export(
+    card_id: str,
+    memory_path: Path = MEMORY_PATH,
+) -> dict[str, Any]:
+    """Build a redacted, optimistic-concurrency-guarded export proposal."""
+    from computer_use import memory
+
+    card_path = memory.ensure_memory_dirs()["active"] / f"{card_id}.json"
+    if not card_path.is_file():
+        raise ValueError(f"active memory card not found: {card_id}")
+    card_text = card_path.read_text(encoding="utf-8")
+    card = json.loads(card_text)
+    if card.get("status") != "active" or card.get("contested"):
+        raise ValueError("only uncontested active cards can be exported")
+    current = memory_path.read_text(encoding="utf-8")
+    entry_id = "entry-" + hashlib.sha256(
+        f"{card_id}:{card.get('fingerprint', '')}".encode("utf-8")
+    ).hexdigest()[:16]
+    block = _export_block(card, entry_id)
+    anchor = f"<!-- memory-export:{entry_id}:start -->"
+    if anchor in current:
+        updated = current
+    elif EXPORT_SECTION_HEADING in current:
+        updated = current.rstrip() + "\n\n" + block + "\n"
+    else:
+        updated = current.rstrip() + f"\n\n{EXPORT_SECTION_HEADING}\n\n" + block + "\n"
+    diff = "".join(
+        difflib.unified_diff(
+            current.splitlines(keepends=True),
+            updated.splitlines(keepends=True),
+            fromfile=str(memory_path),
+            tofile=str(memory_path),
+        )
+    )
+    proposal = {
+        "schema_version": 1,
+        "entry_id": entry_id,
+        "card_id": card_id,
+        "memory_path": str(memory_path),
+        "expected_sha256": _text_hash(current),
+        "expected_card_sha256": _text_hash(card_text),
+        "updated_content": updated,
+        "diff": diff,
+    }
+    memory.append_audit("export_proposed", card_id=card_id, entry_id=entry_id)
+    return proposal
+
+
+def apply_card_export(proposal: dict[str, Any]) -> str:
+    """Atomically apply a proposal if MEMORY.md did not change since preview."""
+    from computer_use import memory
+
+    memory_path = Path(str(proposal["memory_path"]))
+    current = memory_path.read_text(encoding="utf-8")
+    if _text_hash(current) != proposal["expected_sha256"]:
+        raise RuntimeError("MEMORY.md changed after proposal; generate a new proposal")
+    updated = str(proposal["updated_content"])
+    card_path = memory.ensure_memory_dirs()["active"] / f"{proposal['card_id']}.json"
+    current_card_text = card_path.read_text(encoding="utf-8")
+    if _text_hash(current_card_text) != proposal["expected_card_sha256"]:
+        raise RuntimeError("source memory card changed after proposal; review it again")
+    card = json.loads(current_card_text)
+    if card.get("status") != "active" or card.get("contested"):
+        raise RuntimeError("source memory card is no longer exportable")
+    if updated != current:
+        _write_text_atomic(memory_path, updated)
+    card["exported"] = True
+    card["exported_to"] = str(memory_path)
+    card["export_entry_id"] = proposal["entry_id"]
+    card["updated_at"] = _now_iso()
+    memory.write_active_card(card)
+    memory.append_audit(
+        "export_applied",
+        card_id=proposal["card_id"],
+        entry_id=proposal["entry_id"],
+    )
+    return str(proposal["entry_id"])
+
+
+def revert_card_export(entry_id: str, memory_path: Path = MEMORY_PATH) -> bool:
+    """Remove exactly one anchored export block and retain an audit event."""
+    from computer_use import memory
+
+    current = memory_path.read_text(encoding="utf-8")
+    pattern = re.compile(
+        rf"\n?<!-- memory-export:{re.escape(entry_id)}:start -->.*?"
+        rf"<!-- memory-export:{re.escape(entry_id)}:end -->\n?",
+        re.DOTALL,
+    )
+    updated, count = pattern.subn("\n", current, count=1)
+    if count:
+        _write_text_atomic(memory_path, updated)
+    repaired_cards = 0
+    for card_path in memory.ensure_memory_dirs()["active"].glob("*.json"):
+        try:
+            card = json.loads(card_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if card.get("export_entry_id") != entry_id:
+            continue
+        card["exported"] = False
+        card["exported_to"] = None
+        card["export_entry_id"] = None
+        card["updated_at"] = _now_iso()
+        memory.write_active_card(card)
+        repaired_cards += 1
+    if count or repaired_cards:
+        memory.append_audit(
+            "export_reverted",
+            entry_id=entry_id,
+            anchor_removed=bool(count),
+            repaired_cards=repaired_cards,
+        )
+        return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -1191,6 +1347,51 @@ def _cmd_apply(args: argparse.Namespace) -> None:
     _write_apply(data, memory_path, dry_run=args.dry_run)
 
 
+def _cmd_propose_export(args: argparse.Namespace) -> None:
+    try:
+        proposal = propose_card_export(args.card_id, args.memory or MEMORY_PATH)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(
+            json.dumps(proposal, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        print(f"Export proposal written to {args.output}", file=sys.stderr)
+    else:
+        print(json.dumps(proposal, ensure_ascii=False, indent=2))
+
+
+def _cmd_export(args: argparse.Namespace) -> None:
+    if args.proposal is None:
+        proposal = propose_card_export(args.card_id, args.memory or MEMORY_PATH)
+    else:
+        proposal = json.loads(args.proposal.read_text(encoding="utf-8"))
+        if proposal.get("card_id") != args.card_id:
+            raise SystemExit("proposal card_id does not match requested card")
+    if not args.yes:
+        print(proposal["diff"])
+        raise SystemExit(
+            "preview only; save with propose --output, then pass --proposal and --yes"
+        )
+    if args.proposal is None:
+        raise SystemExit("confirmed export requires --proposal from a reviewed propose run")
+    try:
+        entry_id = apply_card_export(proposal)
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from exc
+    print(f"Exported {args.card_id} as {entry_id}")
+
+
+def _cmd_revert_export(args: argparse.Namespace) -> None:
+    if not args.yes:
+        raise SystemExit("revert requires --yes")
+    if not revert_card_export(args.entry_id, args.memory or MEMORY_PATH):
+        raise SystemExit(f"export entry not found: {args.entry_id}")
+    print(f"Reverted {args.entry_id}")
+
+
 def _write_apply(
     data: dict[str, Any],
     memory_path: Path,
@@ -1498,6 +1699,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_apply.add_argument("--dry-run", action="store_true", help="Print updated MEMORY.md without writing")
     p_apply.set_defaults(func=_cmd_apply)
 
+    p_propose = sub.add_parser("propose", help="Preview export of an active local memory card")
+    p_propose.add_argument("card_id", help="Active memory card ID")
+    p_propose.add_argument(
+        "--output",
+        type=Path,
+        default=argparse.SUPPRESS,
+        help="Save the reviewed proposal JSON for a bound export",
+    )
+    p_propose.set_defaults(func=_cmd_propose_export)
+
+    p_export = sub.add_parser("export", help="Export an active local memory card to MEMORY.md")
+    p_export.add_argument("card_id", help="Active memory card ID")
+    p_export.add_argument("--proposal", type=Path, help="Reviewed proposal JSON")
+    p_export.add_argument("--yes", action="store_true", help="Confirm the reviewed diff")
+    p_export.set_defaults(func=_cmd_export)
+
+    p_revert = sub.add_parser("revert", help="Revert one anchored memory export")
+    p_revert.add_argument("entry_id", help="Export entry ID")
+    p_revert.add_argument("--yes", action="store_true", help="Confirm the revert")
+    p_revert.set_defaults(func=_cmd_revert_export)
+
     # Test subcommand
     p_test = sub.add_parser("test", help="Run curator test suite (Phase 4)")
     p_test.add_argument("--baseline-memory", type=Path, default=None, help="Older MEMORY.md for blind test")
@@ -1511,11 +1733,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command == "judge":
-        args.func(args)
-    elif args.command == "apply":
-        args.func(args)
-    elif args.command == "test":
+    if args.command in {"judge", "apply", "test", "propose", "export", "revert"}:
         args.func(args)
     else:
         # Default: curate mode

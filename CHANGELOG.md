@@ -6,6 +6,15 @@
 - 当前工作状态写在 docs/CURRENT.md；CHANGELOG 只记录历史变更。
 -->
 
+## 2026-07-14
+
+### feat: 自动复盘、分级记忆与执行前检索闭环
+
+#### 变更内容
+- 显式 task 结束时可选冻结不可变 episode，由带租约的后台 worker 读取脱敏 trace 复盘、生成候选，并以双 episode 一致证据晋升本地 active 记忆；新增中文 bigram/FTS5 检索、冲突/衰减/撤回、损坏索引重建和 stale recovery。功能默认关闭，standalone 不沉淀，finish 同步路径不调用 LLM。curator 新增绑定 proposal 的显式导出与可恢复撤销；同时修复记忆审计目录及 SQLite 标准库误报。启用方需配置 memory.enabled，检索另开 memory.retrieval；仓库 MEMORY.md 不会被自动写入。
+
+---
+
 ## 2026-07-13
 
 ### fix: OpenCode MCP 配置示例字段 env → environment

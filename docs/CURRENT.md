@@ -5,8 +5,6 @@
 
 ## 当前任务
 
-“任务结束后的自动复盘、分级记忆沉淀与执行前检索注入”改进计划已通过 converge 收敛，等待用户确认是否实施。
+无。
 
-- 计划：`docs/plans/active/20260713-automatic-retrospective-memory-loop.md`
-- 当前阶段：计划已收敛（盲审 `可执行`，尚未实施）
-- 下一步：用户拍板后按 Stage 0 开始实施；设计审查的 4 条咨询意见在实施时裁决。
+最近完成：自动复盘、分级记忆沉淀与执行前检索注入；计划归档于 `docs/plans/completed/20260713-automatic-retrospective-memory-loop.md`。
