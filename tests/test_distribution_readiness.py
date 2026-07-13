@@ -54,3 +54,20 @@ def test_skill_copies_are_identical() -> None:
         hashlib.sha256(source.read_bytes()).hexdigest()
         == hashlib.sha256(dist.read_bytes()).hexdigest()
     ), "skills/computer-use/SKILL.md and .agents copy have drifted; run: Copy-Item skills/computer-use/SKILL.md .agents/skills/computer-use/SKILL.md"
+
+
+def test_opencode_config_example_uses_environment_not_env() -> None:
+    """Regression: README OpenCode example must use 'environment' per McpLocalConfig schema."""
+    readme = Path("README.md").read_text(encoding="utf-8")
+
+    # Locate the OpenCode JSON example block.
+    marker = "**OpenCode**"
+    assert marker in readme
+    block_start = readme.index(marker)
+    block_end = readme.find("**Codex**", block_start)
+    block = readme[block_start:block_end]
+
+    # The example must not use the invalid 'env' field...
+    assert '"env"' not in block, "OpenCode example uses invalid 'env' field"
+    # ...and must use the schema-correct 'environment' field.
+    assert '"environment"' in block, "OpenCode example missing 'environment' field"
