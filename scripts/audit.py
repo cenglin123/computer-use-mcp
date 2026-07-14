@@ -101,6 +101,9 @@ DRIFT_PATTERNS: dict[str, list[str]] = {
     "Grafana":           ["grafana"],
     "Terraform":         ["terraform", "opentofu"],
 }
+STDLIB_SOURCE_PATTERNS: dict[str, list[str]] = {
+    "SQLite": ["import sqlite3", "from sqlite3"],
+}
 
 
 # ---------------------------------------------------------------------------
@@ -294,6 +297,19 @@ def _drift_check() -> list[dict[str, Any]]:
         if not in_docs:
             continue
         in_manifest = any(kw in manifest_text for kw in keywords)
+        source_patterns = STDLIB_SOURCE_PATTERNS.get(tech, [])
+        if source_patterns:
+            source_text = ""
+            for source in ROOT.rglob("*.py"):
+                if any(part in {".venv", "build", "dist"} for part in source.parts):
+                    continue
+                try:
+                    source_text += " " + _read(source).lower()
+                except OSError:
+                    continue
+            in_manifest = in_manifest or any(
+                pattern in source_text for pattern in source_patterns
+            )
         if not in_manifest:
             results.append({
                 "kind": "drift",
@@ -402,7 +418,7 @@ def _check_memory() -> list[dict[str, Any]]:
     - Links in MEMORY.md resolve to existing files
     """
     results: list[dict[str, Any]] = []
-    memory_dir = ROOT / ".agent" / "memory"
+    memory_dir = ROOT / ".agents" / "memory"
 
     # Small projects: memory dir absence is OK
     if not memory_dir.is_dir():

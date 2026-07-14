@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,20 @@ _DEFAULTS: dict[str, Any] = {
             "jpeg_quality": 75,
         },
     },
+    "memory": {
+        "enabled": False,
+        "episode_sync": True,
+        "queue_processing": True,
+        "llm_evaluate": False,
+        "retrieval": False,
+        "min_retrieval_confidence": 0.5,
+        "min_retrieval_evidence": 2,
+        "max_stale_hours": 24,
+        "queue_interval_seconds": 5.0,
+        "decay_interval_seconds": 86400.0,
+        "claim_lease_seconds": 60,
+        "max_retries": 3,
+    },
 }
 
 
@@ -70,7 +85,8 @@ def _load_config(path: Path | None = None) -> dict[str, Any]:
         "review_dir": _expand_user(_DEFAULTS["review_dir"]),
         "safety": dict(_DEFAULTS["safety"]),
         "display": dict(_DEFAULTS["display"]),
-        "image": dict(_DEFAULTS["image"]),
+        "image": deepcopy(_DEFAULTS["image"]),
+        "memory": deepcopy(_DEFAULTS["memory"]),
     }
 
     if not path.exists():
@@ -125,6 +141,54 @@ def _load_config(path: Path | None = None) -> dict[str, Any]:
         "jpeg_quality": int(
             inline_cfg.get("jpeg_quality", _DEFAULTS["image"]["inline"]["jpeg_quality"])
         ),
+    }
+
+    memory = data.get("memory", {})
+    config["memory"] = {
+        "enabled": bool(memory.get("enabled", _DEFAULTS["memory"]["enabled"])),
+        "episode_sync": bool(
+            memory.get("episode_sync", _DEFAULTS["memory"]["episode_sync"])
+        ),
+        "queue_processing": bool(
+            memory.get("queue_processing", _DEFAULTS["memory"]["queue_processing"])
+        ),
+        "llm_evaluate": bool(
+            memory.get("llm_evaluate", _DEFAULTS["memory"]["llm_evaluate"])
+        ),
+        "retrieval": bool(memory.get("retrieval", _DEFAULTS["memory"]["retrieval"])),
+        "min_retrieval_confidence": float(
+            memory.get(
+                "min_retrieval_confidence",
+                _DEFAULTS["memory"]["min_retrieval_confidence"],
+            )
+        ),
+        "min_retrieval_evidence": int(
+            memory.get(
+                "min_retrieval_evidence",
+                _DEFAULTS["memory"]["min_retrieval_evidence"],
+            )
+        ),
+        "max_stale_hours": float(
+            memory.get("max_stale_hours", _DEFAULTS["memory"]["max_stale_hours"])
+        ),
+        "queue_interval_seconds": float(
+            memory.get(
+                "queue_interval_seconds",
+                _DEFAULTS["memory"]["queue_interval_seconds"],
+            )
+        ),
+        "decay_interval_seconds": float(
+            memory.get(
+                "decay_interval_seconds",
+                _DEFAULTS["memory"]["decay_interval_seconds"],
+            )
+        ),
+        "claim_lease_seconds": int(
+            memory.get(
+                "claim_lease_seconds", _DEFAULTS["memory"]["claim_lease_seconds"]
+            )
+        ),
+        "max_retries": int(memory.get("max_retries", _DEFAULTS["memory"]["max_retries"])),
     }
 
     return config

@@ -5,6 +5,4 @@
 
 ## 当前任务
 
-无（Screenshot 内联压缩已完成）。
-
-最近完成：`docs/plans/active/2026-06-22-screenshot-compression.md` → 已执行完毕。
+无。

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from computer_use import task_session
+from computer_use import memory, task_session
 
 
 @pytest.fixture(autouse=True)
@@ -70,6 +70,66 @@ def test_finish_task_derives_failed_status() -> None:
     task_session.complete_trace(task_id, "trace-001", status="failed")
 
     assert task_session.finish_task(task_id)["status"] == "failed"
+
+
+def test_finish_uses_trace_sequence_when_timestamps_tie(monkeypatch) -> None:
+    monkeypatch.setattr(task_session, "_now", lambda: "2026-07-14T00:00:00.000+00:00")
+    task_id = task_session.start_task("recover in same millisecond")["task_id"]
+    task_session.register_trace(task_id, "z-failed", kind="atomic", tool="click")
+    task_session.complete_trace(task_id, "z-failed", status="failed")
+    task_session.register_trace(task_id, "a-success", kind="atomic", tool="click")
+    task_session.complete_trace(task_id, "a-success", status="succeeded")
+
+    assert task_session.finish_task(task_id)["status"] == "succeeded"
+
+
+def test_finish_task_records_structured_interruption_evidence() -> None:
+    task_id = task_session.start_task("escape a dead loop")["task_id"]
+    segment = {
+        "trial": "clicked the same disabled button three times",
+        "result": "the window did not change",
+        "verification": "three screenshots had the same window state",
+        "conclusion": "stop retrying and inspect UIA state",
+    }
+
+    finished = task_session.finish_task(
+        task_id,
+        cancel=True,
+        termination_reason="dead_loop",
+        evidence_completeness="partial",
+        segments=[segment],
+    )
+
+    assert finished["termination_reason"] == "dead_loop"
+    assert finished["evidence_completeness"] == "partial"
+    assert finished["segments"] == [segment]
+
+
+def test_finish_task_rejects_invalid_memory_metadata() -> None:
+    task_id = task_session.start_task("invalid metadata")["task_id"]
+
+    with pytest.raises(ValueError, match="invalid termination_reason"):
+        task_session.finish_task(task_id, termination_reason="surprise")
+
+
+def test_standalone_task_never_captures_episode(monkeypatch) -> None:
+    called = False
+
+    def _capture(_task):
+        nonlocal called
+        called = True
+        return {"status": "captured"}
+
+    monkeypatch.setattr(memory, "capture_finished_task", _capture)
+    task_id = task_session.start_standalone_task()["task_id"]
+
+    finished = task_session.finish_task(task_id, cancel=True)
+
+    assert called is False
+    assert finished["memory_capture"] == {
+        "status": "skipped",
+        "reason": "standalone_task",
+    }
 
 
 def test_list_tasks_filters_by_status() -> None:

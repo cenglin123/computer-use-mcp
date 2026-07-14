@@ -48,7 +48,7 @@ If reading the screenshot file yields no visual content, fall back to structured
 | **Batch** | `batch` | `actions=[{tool,args}]`, `stop_on_error?` | Execute multiple tools in one call |
 | | `run_task_plan` | `steps=[{tool,args}]`, `goal?` | Structured multi-step plan with report |
 | **Task** | `start_task` | `goal` | Begin auditable task, returns `task_id` |
-| | `finish_task` | `task_id`, `summary?`, `cancel?` | End task |
+| | `finish_task` | `task_id`, `summary?`, `cancel?`, structured evidence? | End task and optionally freeze retrospective evidence |
 | | `review_task` | `trace_id`, `detail?` | Trace summary (+ step detail if `detail=true`) |
 | | `review_task_session` | `task_id`, `detail?` | Aggregate task review; returns `timing_breakdown` with tool_duration_ms, wall_clock_duration_ms, and agent_gap_ratio |
 | | `save_review` | `report_markdown`, `outcome?`, `task_id?` | Persist a standardized retrospective report to `~/.computer-use/reviews/` |
@@ -127,6 +127,10 @@ The `annotation_layers` field in the `crop_screenshot` response provides structu
 7. Finish auditable tasks with `review_task_session(task_id)` and `finish_task(task_id, summary=...)`.
 
 After `start_task`, every subsequent executable computer-use tool call must include the returned `task_id`. If an explicit task is active, tools without `task_id` are rejected with `missing_task_id`.
+
+When memory retrieval is enabled, inspect `relevant_memories` and `memory_warnings` returned by `start_task` before acting. Apply a memory only when its preconditions still hold; it never overrides the current screen or safety checks.
+
+For an interrupted task, call `finish_task` with an honest `termination_reason` and `evidence_completeness`. Use `termination_reason=dead_loop` only when the repeated loop is established by trace evidence; otherwise include only genuinely closed segments containing `trial`, `result`, `verification`, and `conclusion`. Raw interruption data, ordinary one-off failures, and standalone calls are intentionally not curated.
 
 ## Fast Path After Validation
 

@@ -18,6 +18,8 @@ def test_load_config_defaults(tmp_path: Path) -> None:
     assert cfg["safety"]["sensitive_window_classes"] == []
     assert cfg["safety"]["screenshot_sensitive_window_check"] is True
     assert cfg["display"]["default_monitor"] == 1
+    assert cfg["memory"]["enabled"] is False
+    assert cfg["memory"]["retrieval"] is False
 
 
 def test_load_config_override(tmp_path: Path) -> None:
@@ -35,6 +37,10 @@ safety:
   screenshot_sensitive_window_check: false
 display:
   default_monitor: 2
+memory:
+  enabled: true
+  retrieval: true
+  min_retrieval_evidence: 3
 """,
         encoding="utf-8",
     )
@@ -47,6 +53,9 @@ display:
     assert cfg["safety"]["sensitive_window_classes"] == ["MyClass"]
     assert cfg["safety"]["screenshot_sensitive_window_check"] is False
     assert cfg["display"]["default_monitor"] == 2
+    assert cfg["memory"]["enabled"] is True
+    assert cfg["memory"]["retrieval"] is True
+    assert cfg["memory"]["min_retrieval_evidence"] == 3
 
 
 def test_load_config_uses_environment_override(tmp_path: Path, monkeypatch) -> None:

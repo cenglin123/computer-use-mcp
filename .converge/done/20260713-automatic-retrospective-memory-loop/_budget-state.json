@@ -1,0 +1,26 @@
+{
+  "config": {},
+  "extensions": [],
+  "fsm": {
+    "mode": "standard",
+    "severities": {
+      "1": [
+        "major",
+        "major"
+      ],
+      "2": [
+        "major",
+        "major",
+        "major",
+        "minor"
+      ],
+      "3": [
+        "major",
+        "minor"
+      ],
+      "5": [
+        "major"
+      ]
+    }
+  }
+}

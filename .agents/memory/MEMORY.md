@@ -14,6 +14,7 @@
 - **核心定位**：MCP 只保留最简键鼠宏 + 屏幕观察能力（点击、移动、拖拽、按键、滚动、截图、控件查找、启动应用、固定等待）；复杂多步任务由上层 Agent 通过 ReAct 边截图边规划执行，能用 Bash 更方便完成的则不塞进 MCP。
 - **上下文保护硬约束**：`screenshot` 工具永远把 PNG 保存到本地，只返回文件路径引用，**绝不返回 base64 图像**；`batch.final_screenshot` 也默认关闭。
 - **默认本地状态根目录**：新安装默认使用 `~/.computer-use/` 保存配置、日志、截图、trace 和业务 task；旧 `~/.kimi-code/mcp/computer-use/config.yaml` 仅作为兼容 fallback。
+- **自动复盘记忆（默认关闭）**：显式 task 可冻结不可变 episode，后台经 L1 candidate、双 episode 证据晋升到 L2 active，并在相似任务执行前检索；仓库 MEMORY.md 只能显式预览/确认导出。
 - **核心依赖**：`pyautogui`（输入控制）、可选 `uiautomation`（UIA 控件）、`mss`（截图）。
 - **运行测试**：`.venv/Scripts/pytest tests/ -v`。
 - **运行 CLI**：`.venv/Scripts/python -m computer_use`。
@@ -39,6 +40,8 @@
 17. **Ultraverge 并行 Reviewer 策略**：安全/治理关键计划用 3 并行 Reviewer + 设计审查；非关键计划用单 Reviewer 评议。交叉命中（3/3 Reviewer 发现同一问题）是最强信号。
 18. **Fast-path batch 模式**：已验证的稳定桌面布局下，用 batch 一次性执行确定性操作（click+wait+type），reduce 视觉往返。仅用一次定向截图 + 一次最终验证截图。
 19. **裁剪标注比 whole-screenshot 更高效**：annotated_source_path 同时展示光标位置和裁剪区域，一次读图回答"鼠标在哪"和"裁了什么"两个问题。上下文开销远小于重截全屏。
+20. **中断按证据闭合度裁决**：用户为逃离死循环而中断时，只有已形成 `trial/result/verification/conclusion` 闭环的局部片段适合成为失败经验。裸中断和 standalone 不进入长期记忆；候选至少由两个不同 episode 的一致证据晋升，冲突证据先标记 contested 并停止注入。
+21. **记忆外发用白名单重建，不靠自由文本脱敏**：路径和敏感 key 的递归脱敏不能证明 goal/summary/segment 安全；远程评估只从空对象构造固定统计字段，仓库导出默认只给占位符，人工改写并显式确认隐私后才能落盘。候选去重需区分同义、模糊和矛盾，且保留人工晋升与撤回审计链。
 
 ## 参考文件
 

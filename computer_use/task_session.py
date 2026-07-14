@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import secrets
 import string
@@ -24,6 +25,9 @@ _WINDOWS_DEVICE_NAMES = {
     *(f"COM{index}" for index in range(1, 10)),
     *(f"LPT{index}" for index in range(1, 10)),
 }
+_TERMINATION_REASONS = {"normal", "cancel", "dead_loop", "crash", "stale", "manual"}
+_EVIDENCE_COMPLETENESS = {"complete", "segment_only", "partial", "raw"}
+logger = logging.getLogger(__name__)
 
 
 class TaskSessionError(Exception):
@@ -166,7 +170,23 @@ def start_task(goal: str, *, mode: str = "explicit") -> dict[str, Any]:
         "active_trace_count": 0,
     }
     audit_store.write_json_atomic(root / "task.json", data)
-    return get_task(task_id)
+    result = get_task(task_id)
+    try:
+        from computer_use import memory
+
+        retrieval = memory.retrieve_for_task(goal, mode=mode)
+        result["memory_retrieval"] = retrieval["memory_retrieval"]
+        result["relevant_memories"] = retrieval["memories"]
+        result["memory_warnings"] = retrieval["warnings"]
+    except Exception as exc:
+        logger.exception("Memory retrieval failed for task %s", task_id)
+        result["memory_retrieval"] = {
+            "status": "degraded",
+            "reason": f"{type(exc).__name__}",
+        }
+        result["relevant_memories"] = []
+        result["memory_warnings"] = []
+    return result
 
 
 def start_standalone_task(goal: str = "standalone tool call") -> dict[str, Any]:
@@ -199,6 +219,7 @@ def register_trace(
         "trace_id": trace_id,
         "kind": kind,
         "tool": tool,
+        "sequence": _stats(_read_trace_links(root))["trace_count"] + 1,
         "started_at": _now(),
         "finished_at": None,
         "status": "active",
@@ -254,17 +275,43 @@ def finish_task(
     *,
     summary: str | None = None,
     cancel: bool = False,
+    termination_reason: str | None = None,
+    evidence_completeness: str | None = None,
+    segments: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     root = _require_task_root(task_id)
     task = _read_task_json(root)
     if task.get("status") != "active":
-        return get_task(task_id)
+        return _capture_task_memory(get_task(task_id))
+
+    if termination_reason is not None and termination_reason not in _TERMINATION_REASONS:
+        raise ValueError("invalid termination_reason")
+    if (
+        evidence_completeness is not None
+        and evidence_completeness not in _EVIDENCE_COMPLETENESS
+    ):
+        raise ValueError("invalid evidence_completeness")
+    normalized_segments = _validate_segments(segments or [])
 
     traces = _read_trace_links(root)
     stats = _stats(traces)
+    closed_traces = [trace for trace in traces if trace.get("status") != "active"]
+    latest_trace = max(
+        closed_traces,
+        key=lambda trace: (
+            str(trace.get("finished_at") or trace.get("started_at") or ""),
+            int(trace.get("sequence", 0)),
+        ),
+        default=None,
+    )
     if cancel:
         status = "cancelled"
-    elif stats["trace_count"] == 0 or stats["failed_trace_count"] or stats["active_trace_count"]:
+    elif (
+        stats["trace_count"] == 0
+        or stats["active_trace_count"]
+        or latest_trace is None
+        or latest_trace.get("status") != "succeeded"
+    ):
         status = "failed"
     else:
         status = "succeeded"
@@ -272,8 +319,65 @@ def finish_task(
     task["status"] = status
     task["summary"] = summary
     task["finished_at"] = _now()
+    task["termination_reason"] = termination_reason or (
+        "cancel" if cancel else "normal"
+    )
+    task["evidence_completeness"] = evidence_completeness or (
+        "complete"
+        if not cancel
+        and stats["trace_count"] > 0
+        and stats["active_trace_count"] == 0
+        else "partial"
+        if cancel
+        else "raw"
+    )
+    task["segments"] = normalized_segments
     _write_task_json(root, task)
-    return get_task(task_id)
+    return _capture_task_memory(get_task(task_id))
+
+
+def _validate_segments(segments: list[dict[str, str]]) -> list[dict[str, str]]:
+    normalized: list[dict[str, str]] = []
+    allowed = {"trial", "result", "verification", "conclusion"}
+    for segment in segments:
+        if not isinstance(segment, dict):
+            raise ValueError("segments must contain objects")
+        unknown = set(segment) - allowed
+        if unknown:
+            raise ValueError(f"unsupported segment fields: {sorted(unknown)}")
+        item: dict[str, str] = {}
+        for key, value in segment.items():
+            if not isinstance(value, str):
+                raise ValueError("segment fields must be strings")
+            item[key] = value
+        if item:
+            normalized.append(item)
+    return normalized
+
+
+def _capture_task_memory(task: dict[str, Any]) -> dict[str, Any]:
+    result = dict(task)
+    if result.get("mode") == "standalone":
+        result["memory_capture"] = {
+            "status": "skipped",
+            "reason": "standalone_task",
+        }
+        return result
+    try:
+        from computer_use import memory
+
+        capture = memory.capture_finished_task(result)
+    except Exception as exc:
+        logger.exception("Memory capture failed for task %s", task.get("task_id"))
+        capture = {
+            "status": "failed",
+            "reason": type(exc).__name__,
+            "warnings": ["memory_capture_failed"],
+        }
+    result["memory_capture"] = capture
+    if capture.get("episode_id"):
+        result["episode_id"] = capture["episode_id"]
+    return result
 
 
 def list_tasks(

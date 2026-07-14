@@ -474,7 +474,33 @@ def test_start_task_tool_dispatches_task_session(tmp_path, monkeypatch):
     assert data["goal"] == "audit traces"
     assert data["status"] == "active"
     assert Path(data["task_path"]).is_dir()
+    assert data["memory_retrieval"]["status"] == "disabled"
+    assert data["relevant_memories"] == []
+    assert data["memory_warnings"] == []
     assert "timestamp" in data
+
+
+def test_finish_task_tool_dispatches_structured_memory_evidence(tmp_path, monkeypatch):
+    import computer_use.task_session as task_session
+
+    monkeypatch.setattr(task_session, "task_dir", lambda: tmp_path)
+    task_id = json.loads(_call_tool("start_task", {"goal": "dead loop"}))["task_id"]
+    segment = {
+        "trial": "retried",
+        "result": "unchanged",
+        "verification": "same state",
+        "conclusion": "stop retrying",
+    }
+    data = json.loads(_call_tool("finish_task", {
+        "task_id": task_id,
+        "cancel": True,
+        "termination_reason": "dead_loop",
+        "evidence_completeness": "segment_only",
+        "segments": [segment],
+    }))
+    assert data["termination_reason"] == "dead_loop"
+    assert data["evidence_completeness"] == "segment_only"
+    assert data["segments"] == [segment]
 
 
 def test_finish_task_tool_returns_task_not_found(tmp_path, monkeypatch):
@@ -517,6 +543,14 @@ def test_executable_tool_schemas_include_optional_task_id():
             assert "task_id" in properties
         else:
             assert properties["task_id"]["type"] == "string"
+
+
+def test_finish_task_schema_exposes_closed_segment_contract():
+    finish = next(tool for tool in TOOLS if tool.name == "finish_task")
+    properties = finish.inputSchema["properties"]
+    assert "dead_loop" in properties["termination_reason"]["enum"]
+    assert "segment_only" in properties["evidence_completeness"]["enum"]
+    assert properties["segments"]["items"]["additionalProperties"] is False
 
 
 def test_explicit_task_groups_multiple_top_level_calls(tmp_path, monkeypatch):

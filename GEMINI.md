@@ -34,8 +34,8 @@
 ## 项目记忆
 
 - **用户**：中文交互；偏好先规划再执行，重要任务走 converge 评审；关注工具执行效率与安全性。
-- **项目上下文**：通用 Windows GUI 自动化 MCP；核心为 `pyautogui` + 可选 `uiautomation`；无 OCR；截图只返回路径，`batch.final_screenshot` 默认关闭；默认状态根目录 `~/.computer-use/`。
-- **关键教训**：优先模型视觉、UIA 和 Shell 启动；自绘界面回退视觉定位；等待优先事件工具，必要时 `sleep`；长任务用原生 `batch`；MCP 只做键鼠宏和观察；桌面图标用 `LVM_GETITEMPOSITION`；直接调用客户端暴露的 `computer-use` 工具，不写 Python 包装 `_call_tool`。新增：运行时白名单三层（once/session/permanent）、crop 标注比全屏重截更省上下文、隐私文件（config.yaml/docs/recipes/）不可推送、超大型计划走 ultraverge 3 并行 Reviewer。
+- **项目上下文**：Windows GUI 自动化 MCP；`pyautogui`+可选`uiautomation`；无OCR；截图只返路径；默认状态根`~/.computer-use/`；可选自动复盘记忆默认关闭。
+- **关键教训**：视觉/UIA/Shell优先；自绘界面回退视觉；等待优先事件工具；长任务用`batch`；MCP只做键鼠宏和观察；运行时白名单分层；隐私文件不推送；超大型计划走ultraverge；中断按证据闭合度裁决；记忆外发从固定统计白名单重建，仓库导出需人工改写与隐私确认；候选区分同义、模糊和矛盾并保留人工晋升审计链。
 - **详细记忆**：[.agents/memory/MEMORY.md](.agents/memory/MEMORY.md)
 
 > 每次更新 `.agents/memory/` 后，同步维护本节摘要。
