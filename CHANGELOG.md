@@ -6,6 +6,18 @@
 - 当前工作状态写在 docs/CURRENT.md；CHANGELOG 只记录历史变更。
 -->
 
+## 2026-07-15
+
+### GitHub 分发体系第一阶段：INSTALL.md + MIT LICENSE + v0.1.0
+
+#### 变更内容
+- 新增 INSTALL.md（面向 agent 的安装/更新 runbook，每步含机械可验证的 Verify；经 converge 收敛：R1 1 项阻断修复后 R2 零阻断，deepseek 异构盲审通过，归档 .converge/done/20260714-install-md-runbook）。新增 MIT LICENSE。README 接线：顶部加 agent 安装指引指向 INSTALL.md；工具数修正为实测 40（原文 42、表格合计 35 均不准，表格补齐 click_by_text/click_by_uid/key_down/key_up/retry_step/get_task/list_tasks）；PYTHONUTF8 措辞统一为 strongly recommended；Verify 段补充中文 Windows 下 smoke 客户端需 PYTHONUTF8=1 否则 GBK 解码失败（实测复现）。deployment.md 修正 uiautomation 为主依赖而非可选依赖的表述。打 v0.1.0 tag 并发布首个 GitHub Release。
+
+#### 迁移影响
+- 分发入口变化：新用户可让其 agent 按 INSTALL.md 自动安装；第二阶段（PyPI/uvx、CI、Registry）见 docs/CURRENT.md backlog。
+
+---
+
 ## 2026-07-14
 
 ### feat: 自动复盘、分级记忆与执行前检索闭环

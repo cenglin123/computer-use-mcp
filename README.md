@@ -1,10 +1,15 @@
 # Computer Use MCP
 
-A local MCP server that gives AI agents the ability to see and control a Windows desktop through screenshots, UI Automation, and mouse/keyboard actions. 42 deterministic tools — no model calls, no OCR, no magic.
+A local MCP server that gives AI agents the ability to see and control a Windows desktop through screenshots, UI Automation, and mouse/keyboard actions. 40 deterministic tools — no model calls, no OCR, no magic.
 
 ---
 
 ## Quick Start
+
+> **Have an agent? Let it install for you.** Tell your AI agent:
+> *"Follow the INSTALL.md of https://github.com/cenglin123/computer-use-mcp and install it, then verify."*
+> [INSTALL.md](INSTALL.md) is a step-by-step runbook written for agents — every step has a
+> machine-checkable Verify. The manual path below covers the same ground.
 
 ### Install
 
@@ -68,11 +73,15 @@ args = ["-m", "computer_use.mcp_server"]
 }
 ```
 
-Replace `C:\\path\\to\\.venv` with the absolute path to this checkout's virtual environment. `PYTHONUTF8=1` is recommended on Chinese Windows.
+Replace `C:\\path\\to\\.venv` with the absolute path to this checkout's virtual environment. `PYTHONUTF8=1` is strongly recommended on Chinese-locale Windows — without it CJK output may garble.
 
 ### Verify
 
 ```powershell
+# On Chinese-locale Windows set this first — without it the smoke test itself
+# fails with a GBK decode error:
+$env:PYTHONUTF8 = "1"
+
 # Self-check (no mouse/keyboard input)
 python -m computer_use doctor
 
@@ -80,7 +89,7 @@ python -m computer_use doctor
 python tools\smoke_mcp_client.py --server .\.venv\Scripts\python.exe --args -m computer_use.mcp_server
 ```
 
-Expected: `doctor` returns JSON with `status: ok`, smoke test returns `status: ok` with 42 tools listed.
+Expected: `doctor` returns JSON with `status: ok`, smoke test returns `status: ok` with 40 tools listed.
 
 ---
 
@@ -109,16 +118,17 @@ Expected: `doctor` returns JSON with `status: ok`, smoke test returns `status: o
 
 ## Tools Overview
 
-42 tools organized by category:
+40 tools organized by category:
 
 | Category | Tools |
 |----------|-------|
 | **Observe** | `screenshot`, `get_ui_snapshot`, `get_monitors`, `find_control`, `inspect_point` |
 | **Visual click** | `click_on_screenshot`, `crop_screenshot` (with red L-bracket annotation) |
-| **Raw input** | `click`, `move_to`, `type`, `key_combo`, `press_key`, `scroll`, `drag`, `mouse_down/up` |
+| **UIA click** | `click_by_text`, `click_by_uid` |
+| **Raw input** | `click`, `move_to`, `type`, `key_combo`, `press_key`, `key_down`, `key_up`, `scroll`, `drag`, `mouse_down`, `mouse_up` |
 | **Composite** | `open_menu`, `fill_form`, `scroll_until` |
-| **Batch** | `batch`, `run_task_plan` |
-| **Task audit** | `start_task`, `finish_task`, `review_task`, `review_task_session`, `save_review` |
+| **Batch** | `batch`, `run_task_plan`, `retry_step` |
+| **Task audit** | `start_task`, `finish_task`, `get_task`, `list_tasks`, `review_task`, `review_task_session`, `save_review` |
 | **Wait** | `wait_for_window`, `wait_for_control`, `sleep` |
 | **Launch** | `launch_app`, `activate_window` |
 | **Security** | `add_command_whitelist`, `add_window_exception` |

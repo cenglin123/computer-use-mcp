@@ -1,0 +1,1 @@
+Blind-suggestion Executor report (acd843af60d670f3f): BS1 - Step 6.1 reworded to 'only if that package failed to install - it is a regular dependency of this project'. BS2 - added 'Carry the task_id returned by start_task into the two calls that follow it.' before Success criterion. CRLF 0, phrase 'optional dependency' no longer present, only two edits.

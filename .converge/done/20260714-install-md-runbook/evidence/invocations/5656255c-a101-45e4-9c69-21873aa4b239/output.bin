@@ -1,0 +1,139 @@
+# Blind Recheck Report — INSTALL.md
+
+```yaml
+round: blind-recheck
+verdict: 可执行
+blocking_issues: []
+suggestion_issues:
+  - description: |
+      Step 6 将 `uiautomation` 描述为 "optional dependency"，但 `pyproject.toml` 将
+      `uiautomation>=2.0.20` 列在 `[project].dependencies` 而非 `optional-dependencies`
+      中。`pip install -e .` 会一并安装，doctor 的 `warning=True` 在实际正常安装后几乎
+      不会触发。该措辞不会导致 agent 执行失败（agent 无从选择跳过安装），但给读者/agent
+      造成依赖关系可选的错误印象——若后续真的把 `uiautomation` 移入 optional 组，文中
+      其他描述（Step 6 对 UIA 工具可用性的说明）将变得不一致。建议改为 "missing dependency"
+      或 "非必需但强烈推荐的依赖"。
+    location: Step 6 — Acceptance，doctor 警告说明
+  - description: |
+      Step 6.3 Live client check 的五步 MCP 调用链使用伪代码记号
+      `get_monitors()` → `get_ui_snapshot(scope="foreground")` → … 且未标注如何将
+      `start_task` 返回值传递给后续 `review_task_session` 和 `finish_task`。面向首次
+      使用 MCP 的 agent 可能不够明确。不影响有 MCP 背景的 agent 执行，但建议加一行说明
+      "将 start_task 返回的 task_id 带入后续调用"。
+    location: Step 6 — Acceptance，Live client check
+antipattern_observations: []
+```
+
+---
+
+## 审查方法
+
+按简报要求的"前置自检 → A/B/C/D/E 维度 → 逐条核对命令/路径/行为 → 裁决"流程执行。
+
+## 前置自检
+
+| 维度 | 结果 | 依据 |
+|------|------|------|
+| 身份自洽 | ✅ | 产物描述为 "Agent Runbook"，与简报"面向 AI agent 的安装 runbook"一致 |
+| 边界诚实 | ✅ | 仅覆盖 git clone + venv + MCP 客户端配置；未假设 PyPI/uvx（简报非目标） |
+| 数据纯度 | ✅ | 无硬编码密钥；clone URL 为公开仓库地址；`config.example.yaml` 是占位模板 |
+| 职责边界 | ✅ | 未涉及第二阶段（PyPI 包、CI、MCP Registry），未枚举所有客户端格式 |
+| 命名一致性 | ✅ | `computer_use.mcp_server`、`environment`（非 `env`）、`~/.agents/skills/`、`uiautomation` 均与源码和简报一致 |
+| 与 brief 定位一致 | ✅ | "每步可验证、失败即停"原则贯穿全文；同意边界在独立节显式列出 |
+
+## A. 事实正确性 — 逐条核验结果
+
+### Step 1（Get the code）
+
+- `git clone https://github.com/cenglin123/computer-use-mcp.git` — 与简报仓库地址一致。
+- `git checkout <latest-vX.Y.Z-tag>` + "skip if no tags" 注释 — 与简报"尚无 tag、若无 tag 则跟 master"一致。
+- `git describe --tags --always` — 标准 Git 命令，无 tag 时输出短 hash，符合设计意图。
+
+### Step 2（Python environment）
+
+- `python -m venv .venv` + `pip install -e .` — 标准 editable install 流程。
+- `import computer_use; print('import ok')` — 包名 `computer_use` 与 `pyproject.toml` 的 `name = "computer-use"` 不一致（连字符 vs 下划线），但 Python 包导入名取决于 `[tool.setuptools.packages.find].include = ["computer_use*"]`，目录名为 `computer_use/`，`import computer_use` 是正确的导入名，二者等价。
+- 提醒不装 `[dev]` extras 除非用户需要 — 与 `pyproject.toml` 的 `[project.optional-dependencies].dev` 一致。
+
+### Step 3（Configuration）
+
+- `config.example.yaml` 存在于仓库根目录 ✅
+- `$env:USERPROFILE\.computer-use\config.yaml` 路径与 `doctor.py` 的 `load_config()` 默认路径一致（`deployment.md` 第 10 行确认）。
+- 不覆盖已存在的 config — consent boundary 在第三节已声明。
+
+### Step 4（Register with MCP client）
+
+- README.md "Register with an MCP Client" 节存在 ✅，包含 OpenCode / Codex / Claude Code / Generic 四种示例。
+- OpenCode 字段为 `environment`（非 `env`）— README 示例确认 ✅；`docs/pitfalls.md` 确认 ✅。
+- `command` 绝对路径 + `args = -m computer_use.mcp_server` 语义与 README 所有示例一致。
+- Verify 命令：`tools\smoke_mcp_client.py` 存在 ✅。脚本 `main()` 输出 JSON，`status` 字段为 `"ok"` 或 `"failed"` ✅，`run()` 返回包含 `tools`、`prompts`、`monitors` 键的 dict ✅。
+- `--args` 使用 `argparse.REMAINDER` → `-m computer_use.mcp_server` 被正确捕获为 `['-m', 'computer_use.mcp_server']` ✅。
+
+### Step 5（Install SKILL globally）
+
+- `scripts\sync_global_skill.py` 存在 ✅。
+- 脚本行为：总是复制到 `~/.agents/skills/computer-use/`；`~/.claude/skills/computer-use/` 仅在目标文件已存在时更新 ✅（源码 `sync_global_skill.py:30-32`）。
+- INSTALL.md "Copies, not symlinks" 原因说明与脚本 docstring 一致 ✅。
+- Verify 命令：checksum 比较 `skills/computer-use/SKILL.md`（源）与 `~/.agents/skills/computer-use/SKILL.md`（目标），使用标准库 `hashlib` + `pathlib`，机械可判定 ✅。
+
+### Step 6（Acceptance — Doctor）
+
+- `python -m computer_use doctor` — `computer_use/__main__.py` → `cli.py` 注册了 `doctor` 子命令 ✅；`doctor.run_doctor()` 返回 `{"status": "ok"|"failed", "checks": [...], ...}` ✅。
+- `model_capability` 恒为 warning — `doctor.py:71-77` 确认 ✅。
+- `uiautomation` 的警告级别为 `warning=True` — `doctor.py:36-43` 确认 ✅。
+- 任何 `"failed"` → 总体 status 为 `"failed"` — `doctor.py:79` 确认 ✅。
+
+### Step 7（Updating）
+
+- `pip install -e . --upgrade` — 有效的 pip 可编辑重装命令。
+- `scripts\sync_global_skill.py` 再次执行 — 与脚本幂等设计一致。
+- `docs/pitfalls.md` 和 `CHANGELOG.md` 均存在 ✅。
+
+### 跨文档锚点
+
+- README → Troubleshooting 节（INSTALL.md 第 217 行引用）— README.md 第 256 行 "Troubleshooting" 节存在 ✅。
+- 注册示例引用 README.md "Register with an MCP Client" — README.md 第 22 行节存在 ✅。
+- 已知陷阱引用 `docs/pitfalls.md` — 文件存在（217 行）✅。
+
+## B. 可验证性
+
+每步均有显式 Verify 命令 + 成功判据（文本匹配、JSON status 字段、checksum 等），均为机械可判定。Step 0 的两个显示器相关检查（Real/virtual display、Uniform DPI）标为 "ask the user"，属于无法自动化的约束，处理得当。
+
+## C. Agent 可执行性
+
+步骤顺序清晰，假设 agent 保持在 checkout 根目录（Step 1 的 `cd` 确立）。失败时明确：Step 0 "install or ask" / "stop and explain"；Step 2 "read pip error" + "不回退到系统 Python"；Step 4 "问题在此仓库/venv，不是客户端"。
+
+## D. 同意边界
+
+第四节独立列出四项需要用户拍板的操作：clone 位置、已有客户端配置编辑、创建 Claude skills 目录、仓库外修改。Step 5 对 Claude Code 的 opt-in 描述（"only if it already exists; get explicit consent to create"）与 sync 脚本行为及同意声明完全一致。
+
+## E. 修复痕迹
+
+产物正文未发现 "per review feedback"、收敛轮次引用、迭代标注等 archaeology_leftover 或 iterative_sediment 痕迹。文本干净。
+
+---
+
+## 执行证据
+
+### 实际读取的文件清单
+
+1. `C:\Project\computer-use-mcp\INSTALL.md`（222 行）
+2. `C:\Project\computer-use-mcp\.converge\tmp\install-md-brief.md`（43 行）
+3. `C:\Project\computer-use-mcp\README.md`（263 行）
+4. `C:\Project\computer-use-mcp\docs\deployment.md`（146 行）
+5. `C:\Project\computer-use-mcp\docs\pitfalls.md`（217 行）
+6. `C:\Project\computer-use-mcp\scripts\sync_global_skill.py`（48 行）
+7. `C:\Project\computer-use-mcp\tools\smoke_mcp_client.py`（148 行）
+8. `C:\Project\computer-use-mcp\computer_use\doctor.py`（84 行）
+9. `C:\Project\computer-use-mcp\computer_use\__main__.py`（6 行）
+10. `C:\Project\computer-use-mcp\pyproject.toml`（34 行）
+
+### 确认存在的文件（glob 验证）
+
+- `C:\Project\computer-use-mcp\config.example.yaml`
+- `C:\Project\computer-use-mcp\skills\computer-use\SKILL.md`
+- `C:\Project\computer-use-mcp\CHANGELOG.md`
+
+### 写入的报告文件
+
+- **完整路径**：`C:\Project\computer-use-mcp\.converge\tmp\blind-report.md`

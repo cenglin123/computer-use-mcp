@@ -4,6 +4,7 @@
 
 | 需要了解 | 文件 |
 |---------|------|
+| 安装/更新（agent 向 runbook） | [INSTALL.md](INSTALL.md) |
 | 系统主线、设计决策 | [docs/overview.md](docs/overview.md) |
 | MCP 工具约定 | [docs/api.md](docs/api.md) |
 | 部署与配置 | [docs/deployment.md](docs/deployment.md) |

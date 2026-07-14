@@ -1,0 +1,1 @@
+R2 Executor report (claude-agent:a4687fff424e113a0): S1 - PYTHONUTF8 line reworded to 'strongly recommended on Chinese-locale Windows - without it CJK output may garble'. S2 - added line after finish_task: 'The finished smoke task remains under ~/.computer-use/tasks/ and is safe to delete.' CRLF count 0, only two targeted edits.

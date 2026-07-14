@@ -84,7 +84,7 @@ python -m computer_use doctor
 
 `doctor` 输出 JSON，检查平台、依赖、配置目录和模型能力提醒。它会创建/验证日志、截图、trace、task 目录是否可写，但不会发送鼠标或键盘输入。
 
-- `uiautomation` 检查为 `warning` 时表示未安装该可选依赖；缺少它时 `get_ui_snapshot`、`find_control` 等工具不可用，但 `screenshot` 和纯坐标输入仍可工作。
+- `uiautomation` 检查为 `warning` 时表示该包缺失（通常是安装失败——它在 `pyproject.toml` 主依赖中，正常 `pip install -e .` 会一并装上）；缺少它时 `get_ui_snapshot`、`find_control` 等工具不可用，但 `screenshot` 和纯坐标输入仍可工作。
 - `model_capability` 始终为 `warning`，提醒视觉 GUI 任务需要客户端/模型能读取本地 PNG 路径，MCP server 本身不内置视觉模型。
 
 支持 MCP prompts 的客户端应加载 `computer_use_guidance`。不支持 prompts 或 Skill 的客户端，应复制 [docs/agent-usage.md](agent-usage.md) 或 [.agents/examples/clients/agent-prompt.md](../.agents/examples/clients/agent-prompt.md) 的提示词。

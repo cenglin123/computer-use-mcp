@@ -1,1 +1,5 @@
 * text=auto eol=lf
+
+# Converge archives are content-addressed evidence (SHA-256 over raw bytes).
+# Git must never rewrite their line endings.
+.converge/done/** -text
