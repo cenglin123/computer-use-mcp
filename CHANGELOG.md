@@ -6,6 +6,15 @@
 - 当前工作状态写在 docs/CURRENT.md；CHANGELOG 只记录历史变更。
 -->
 
+## 2026-07-17
+
+### fix: 限制长任务视觉上下文累积
+
+#### 变更内容
+- 为显式 task 增加持久化、并发安全的内联截图预算，超限后保留落盘证据并退化为路径；新增 summary-only 任务复盘，避免展开全部 trace。同步更新配置示例、MCP schema、Skill、API/陷阱说明与回归测试。迁移影响：旧显式 task 首次读取时按当前配置从零建立预算；standalone 行为不变。
+
+---
+
 ## 2026-07-15
 
 ### GitHub 分发体系第一阶段：INSTALL.md + MIT LICENSE + v0.1.0

@@ -63,3 +63,8 @@ image:
     # UI screenshots are perfectly readable at 70-85.
     # Default: 75
     jpeg_quality: 75
+
+    # Maximum inline ImageContent blocks emitted for one explicit task.
+    # Further screenshots still save to disk and return saved_path.
+    # Default: 3
+    max_images_per_task: 3

@@ -200,6 +200,8 @@
 - 不要在上下文中累积历史截图；按需读取最新一张即可。
 - 当单次工具响应耗时超过 60 秒，或连续工具输出累积规模明显放大时，停止视觉迭代，汇总当前状态后新开会话或让用户确认继续。
 
+MCP 只能限制自己未来返回的内联图像，不能删除宿主对话历史中的 `ImageContent`，也不能管控宿主直接调用 `view_image` / `ReadMediaFile` 读取本地 PNG。显式 task 的内联预算耗尽后应继续使用路径、裁剪图和结构化查询；如确需恢复内联图像，需要同时新开宿主会话和新建显式 task。仅新开会话不会重置原 task 的持久预算，仅新建 task 也不会清除原宿主会话里的历史图片。
+
 ## 桌面级快照组合被拦截
 
 **现象**：`get_ui_snapshot(scope="desktop", include_screenshot=true)` 返回 `high_cost_snapshot_blocked` 错误。

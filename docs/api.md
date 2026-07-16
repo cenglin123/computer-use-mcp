@@ -30,7 +30,7 @@ screenshot 保存 PNG 到本地并返回路径。读取该文件即可观察界�
 
 多模态模型已经能直接读图，因此不再提供 OCR 工具；需要精确文字时让模型直接看图识别即可。
 
-**上下文保护原则**：`screenshot` 始终将 PNG 保存到本地目录，上下文默认只保留文件路径引用，不返回 base64 图像；唯一例外是显式传 `include_image=true`，此时全分辨率图像以独立的 `ImageContent` 块返回（不在 JSON 文本内），供能渲染图像的多模态客户端省去单独读盘。默认保存到 `~/.computer-use/screenshots/`；显式 `save_path` 必须位于配置的 `screenshot_dir` 内，不能使用 `..`、UNC、盘符相对路径或目录本身逃逸。`batch` 的 `final_screenshot` 默认关闭。
+**上下文保护原则**：`screenshot` 始终将全分辨率 PNG 保存到本地目录，上下文默认只保留文件路径引用，不返回 base64 图像；唯一例外是显式传 `include_image=true`，此时经过压缩的图像以独立的 `ImageContent` 块返回（不在 JSON 文本内）。显式 task 默认最多返回 3 张内联图像（`image.inline.max_images_per_task`）；超限后截图仍会落盘，但文本结果包含 `inline_image=false`、`inline_image_skipped=context_budget_exhausted` 与 `visual_context` 计数。预算按 task 持久化，不能在原 task 内重置；独立调用不受此限制。默认保存到 `~/.computer-use/screenshots/`；显式 `save_path` 必须位于配置的 `screenshot_dir` 内，不能使用 `..`、UNC、盘符相对路径或目录本身逃逸。`batch` 的 `final_screenshot` 默认关闭。
 
 **内联图像压缩**（v2.9.0+）：当 `include_image=true` 时，内联图像会经过以下处理以降低上下文体积：
 - 若宽度超过 `image.inline.max_width`（默认 1600px），按比例缩小
@@ -211,7 +211,7 @@ screenshot 保存 PNG 到本地并返回路径。读取该文件即可观察界�
 - `finish_task(task_id, summary?, cancel?, termination_reason?, evidence_completeness?, segments?)`：结束显式 task；最终状态由 trace 派生。调用方明确标记 `termination_reason=dead_loop` 且存在 trace 证据时可形成 incident；其他中断只有 `segments` 含完整 `trial/result/verification/conclusion` 闭环，或异步复盘发现至少 3 次重试/同类错误时才形成候选经验。普通单次 failed/cancel/manual 不沉淀。启用记忆后返回 `episode_id` 和 `memory_capture`；同步路径只写不可变 episode 并入队，不调用 LLM。
 - `get_task(task_id)`：读取 task 元数据和 trace 归属列表。
 - `list_tasks(date?, status?, limit?)`：按创建时间倒序列出 task，可按本地业务日期和状态过滤。
-- `review_task_session(task_id, detail=False)`：聚合该 task 下所有 trace 的确定性复盘，输出 task 时间线、失败 trace、错误类型和实际存在的产物路径。`detail=True` 时每个 trace 的 review 中包含 `steps` 数组（透传 `review_task(detail=True)`）。MCP 分发直接委托 `review.review_task_session`，与 Python API 路径等价；CLI 仍默认输出紧凑复盘。
+- `review_task_session(task_id, detail=False, summary_only=False)`：聚合该 task 下所有 trace 的确定性复盘，输出 task 时间线、失败 trace、错误类型和实际存在的产物路径。`detail=True` 时每个 trace 的 review 中包含 `steps` 数组（透传 `review_task(detail=True)`）。长任务应先传 `summary_only=True`：它优先于 `detail`，省略整个 `traces` 数组，同时保留汇总计数、耗时分解和 trace 复盘失败分布。MCP 分发直接委托 `review.review_task_session`，与 Python API 路径等价；CLI 仍默认输出紧凑复盘。
 - `save_review(report_markdown, outcome="unknown", task_id?, client?, model?)`：把 agent 整理的复盘报告**写**成规范化 `.md`(YAML frontmatter + 正文)存入 `review_dir`(默认 `~/.computer-use/reviews/`)，供分发后统一收集反馈。与 `review_task`/`review_task_session`(只**读** trace 摘要)不同。工具自动附带元数据(`created_at`、`mcp_version`、`outcome`、`client`/`model`)、`doctor` 环境快照(标注 `doctor.captured_at`，采集于报告生成时刻)，以及——当传 `task_id` 时——`review_task_session` 摘要与各 trace 的 `artifact_manifest` 路径。`outcome` 受控枚举 `succeeded/partial/failed/unknown`(非法值回退 `unknown`)；`report_markdown` 上限 500KB(超限拒绝、不落盘)；富集任一失败安全降级，主报告仍落盘。**有 `task_id` 时文件名确定(`review_<task_id>.md`)，二次调用覆盖**；无 `task_id` 时按时间戳命名。返回 `{saved, review_path, review_dir}` 或 `{saved: false, error}`。报告末尾带隐私提示注释(含用户名/路径/依赖，分享前应预览)；不写入密钥、环境变量或 `config.yaml` 内容。属元操作，**不受 `task_id` 守卫约束**，也不可作为 `batch`/`run_task_plan` 嵌套步骤。
 
 所有可执行顶层工具都支持可选 `task_id`；task 管理工具、只读单 trace 复盘 `review_task` 和复盘报告 `save_review` 不使用归属上下文。`task_id` 只在 MCP/runner 层用于归属管理，不会传给 `core.py`、`safety.py` 或 UIA 底层函数。

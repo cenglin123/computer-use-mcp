@@ -1,6 +1,6 @@
 ---
 name: computer-use
-description: Use when an agent needs to control a Windows GUI through Computer Use MCP with screenshots, UI Automation, mouse, keyboard, batch actions, task sessions, or trace review. The screenshot tool saves PNG files locally and returns the file path — read the saved file to visually identify UI elements and their pixel positions.
+description: Use when an agent needs to control a Windows GUI through Computer Use MCP with screenshots, UI Automation, mouse, keyboard, batch actions, task sessions, or trace review. For visual tasks, start an explicit task and request only the few budgeted inline screenshots needed for reasoning.
 ---
 
 # Computer Use MCP
@@ -11,7 +11,7 @@ If the MCP client supports prompts, also load `computer_use_guidance`; it is the
 
 ## How to See the Screen
 
-The `screenshot` tool saves a PNG to disk and returns `saved_path`. **Read the saved file** to see what is on the desktop — this is how you observe the GUI. The screenshot also includes coordinate metadata for precise clicking (see Screenshot-Based Click Flow below).
+For a visual task, first call `start_task`, then call `screenshot(include_image=true, task_id=...)`. This returns a compressed image for immediate reasoning while preserving the full-resolution PNG and coordinate metadata at `saved_path`. Do not read the same PNG again. After orientation, prefer UIA or small `crop_screenshot` outputs; when the inline budget is exhausted, continue from saved paths and crops rather than repeatedly loading full frames.
 
 If reading the screenshot file yields no visual content, fall back to structured tools: `get_ui_snapshot`, `find_control`, `click_by_text`. Do not give up on a visual task just because UIA cannot see the target — most game and custom-drawn UIs are invisible to UIA but clearly visible in screenshots.
 
@@ -20,13 +20,13 @@ If reading the screenshot file yields no visual content, fall back to structured
 - Treat mouse and keyboard tools as real user input. They affect the active Windows desktop.
 - Do not bypass the MCP tools with ad-hoc `pyautogui` scripts or direct calls into private implementation modules.
 - Do not use shell/PowerShell or Win32 calls to probe or change desktop state. To check whether an app is running or in the foreground use `find_control` / `get_ui_snapshot(scope="foreground")` / `wait_for_window`; to foreground it use `activate_window`. Reaching for `Get-Process`, `SetForegroundWindow`, or `Add-Type` means the right MCP tool was not used.
-- Reading the saved screenshot file **is** the vision step. This project has no OCR and needs none — do not install or call OCR (pytesseract, easyocr, etc.) and do not request a different model to "read the image" before trying to read the screenshot yourself.
+- The inline screenshot or a deliberately selected saved crop is the vision step. This project has no OCR and needs none — do not install or call OCR (pytesseract, easyocr, etc.) and do not request a different model to "read the image" before using the available image result.
 
 ## Tool Quick Reference
 
 | Category | Tool | Key params | Purpose |
 |----------|------|-----------|---------|
-| **Observe** | `screenshot` | `monitor=1`, `save_path?` | Save PNG, return path + coordinate metadata + `cursor` object (screen_x, screen_y, image_x, image_y, present, style) |
+| **Observe** | `screenshot` | `monitor=1`, `include_image?`, `task_id?` | Save full PNG; use budgeted inline image for the few frames needed now |
 | | `get_ui_snapshot` | `scope=foreground`, `include_screenshot=false` | UIA tree of controls (avoid `desktop`+`screenshot`) |
 | | `get_monitors` | — | Physical bounds of all displays |
 | | `find_control` | `name`, `scope`, `control_type?` | Locate a UI element, return center coords |
@@ -50,7 +50,7 @@ If reading the screenshot file yields no visual content, fall back to structured
 | **Task** | `start_task` | `goal` | Begin auditable task, returns `task_id` |
 | | `finish_task` | `task_id`, `summary?`, `cancel?`, structured evidence? | End task and optionally freeze retrospective evidence |
 | | `review_task` | `trace_id`, `detail?` | Trace summary (+ step detail if `detail=true`) |
-| | `review_task_session` | `task_id`, `detail?` | Aggregate task review; returns `timing_breakdown` with tool_duration_ms, wall_clock_duration_ms, and agent_gap_ratio |
+| | `review_task_session` | `task_id`, `detail?`, `summary_only?` | Aggregate task review; use `summary_only=true` first for long tasks |
 | | `save_review` | `report_markdown`, `outcome?`, `task_id?` | Persist a standardized retrospective report to `~/.computer-use/reviews/` |
 | **Wait** | `wait_for_window` | `name` | Wait for window to appear/disappear |
 | | `wait_for_control` | `name` | Wait for control to exist/enable/vanish |
@@ -68,22 +68,24 @@ If reading the screenshot file yields no visual content, fall back to structured
 
 ```json
 1. {"tool": "start_task", "args": {"goal": "Open settings panel"}}
-2. {"tool": "screenshot", "args": {"monitor": 1}}
-   → returns saved_path, coordinate_space, capture_left, capture_top, metadata_path
-3. {"tool": "click_on_screenshot", "args": {"screenshot_path": "<saved_path>", "image_x": 213, "image_y": 48}}
+2. {"tool": "screenshot", "args": {"monitor": 1, "include_image": true, "task_id": "<task_id>"}}
+   → returns one budgeted inline image plus saved_path and coordinate metadata; do not re-read saved_path
+3. {"tool": "click_on_screenshot", "args": {"screenshot_path": "<saved_path>", "image_x": 213, "image_y": 48, "task_id": "<task_id>"}}
    → maps image pixels to screen coordinates, runs safety chain, clicks
-4. {"tool": "screenshot", "args": {"monitor": 1}}
+4. {"tool": "screenshot", "args": {"monitor": 1, "include_image": true, "task_id": "<task_id>"}}
    → verify state change via red cursor marker
-5. {"tool": "review_task_session", "args": {"task_id": "<task_id>", "detail": true}}
+5. {"tool": "review_task_session", "args": {"task_id": "<task_id>", "summary_only": true}}
 6. {"tool": "finish_task", "args": {"task_id": "<task_id>", "summary": "Opened settings"}}
 ```
 
 ### Small target: crop then click
 
 ```json
-1. {"tool": "screenshot", "args": {"monitor": 1}}
-2. {"tool": "crop_screenshot", "args": {"screenshot_path": "<path>", "x": 180, "y": 30, "width": 120, "height": 50}}
-3. {"tool": "click_on_screenshot", "args": {"screenshot_path": "<crop_path>", "image_x": 33, "image_y": 18}}
+1. {"tool": "start_task", "args": {"goal": "Click a small visual target"}}
+2. {"tool": "screenshot", "args": {"monitor": 1, "include_image": true, "task_id": "<task_id>"}}
+3. {"tool": "crop_screenshot", "args": {"screenshot_path": "<path>", "x": 180, "y": 30, "width": 120, "height": 50, "task_id": "<task_id>"}}
+4. Read only the small `<crop_path>` if the inline orientation frame is insufficient.
+5. {"tool": "click_on_screenshot", "args": {"screenshot_path": "<crop_path>", "image_x": 33, "image_y": 18, "task_id": "<task_id>"}}
 ```
 
 ### Verifying crop region before relying on cropped content
@@ -119,12 +121,12 @@ The `annotation_layers` field in the `crop_screenshot` response provides structu
 ## Standard Loop
 
 1. Establish task context with `start_task(goal=...)` when the user task may span multiple tool calls or needs auditability.
-2. Observe: call `screenshot(monitor=1)`, then **read the returned `saved_path` file as your first action** — that read *is* the vision step. Do not jump to UIA, `find_control`, or shell probing before you have read the screenshot and confirmed the target is not visible. If the target app is running but backgrounded or minimized, use `activate_window(name=...)` to foreground it, then re-screenshot. **If the screenshot clearly shows the target app's UI, that is itself confirmation the target is in the foreground — proceed directly to visual positioning; do not use `get_ui_snapshot` / `wait_for_window` / `find_control` to re-verify the window.** Only when the screenshot does not clearly show the target (blurry, partial, ambiguous, or you cannot read images) use `get_ui_snapshot(scope="foreground")` or `find_control` for supplementary structured info.
+2. Observe: call `screenshot(monitor=1, include_image=true, task_id=...)` and reason from the returned image; **do not read `saved_path` again**. If the target app is backgrounded or minimized, use `activate_window(name=..., task_id=...)`, then spend another inline frame only if visual confirmation is needed. If the image clearly shows the target app, proceed directly to visual positioning. When it is blurry, partial, or ambiguous, prefer a small crop or `get_ui_snapshot(scope="foreground")` / `find_control`; do not load another full saved PNG by default.
 3. Prefer semantic/UIA targeting over coordinates: `target_name`, `click_by_uid`, `click_by_text`, `open_menu`, or `find_control` then click. If UIA cannot see the target (common for games and custom-drawn UIs), use the screenshot-based click flow below.
 4. Fall back to coordinates only after visually confirming the screenshot and monitor bounds.
 5. Execute short sequences with `batch` to reduce round trips; keep `final_screenshot=false` unless final visual evidence is needed.
-6. Verify after action with a fresh screenshot, UI snapshot, control query, or task review.
-7. Finish auditable tasks with `review_task_session(task_id)` and `finish_task(task_id, summary=...)`.
+6. Verify after action with a second budgeted inline screenshot only when visual proof is necessary; otherwise use a UI snapshot, control query, small crop, or task review.
+7. Finish auditable tasks with `review_task_session(task_id, summary_only=true)` and `finish_task(task_id, summary=...)`.
 
 After `start_task`, every subsequent executable computer-use tool call must include the returned `task_id`. If an explicit task is active, tools without `task_id` are rejected with `missing_task_id`.
 
@@ -158,7 +160,7 @@ For validated desktop workflows, see `docs/recipes/*.md` (local files — not in
 ## Verify Clicks with the Screenshot Cursor Marker
 
 - Every `screenshot` draws a red crosshair and center dot at the **current cursor position** before saving the PNG.
-- After any coordinate-based `click`, `move_to`, `mouse_down`, `mouse_up`, `drag`, or `scroll`, immediately take a fresh `screenshot` and check where the red marker landed.
+- After a coordinate-based action that needs visual proof, use a budgeted inline `screenshot(include_image=true, task_id=...)` or inspect a small crop from the latest saved frame. Do not repeatedly load full saved PNGs after the inline budget is exhausted.
 - If the marker is not on the intended target, the previous coordinates were wrong; re-measure from the new screenshot or use UIA tools instead of repeating the same click.
 - Do not assume a click succeeded just because the tool returned without error. The red cursor marker is the authoritative evidence of where input actually occurred.
 
@@ -166,9 +168,9 @@ For validated desktop workflows, see `docs/recipes/*.md` (local files — not in
 
 The post-click verification above confirms *where* input landed. Use this **pre-click** pattern before sending any coordinate-based click, so the click is aimed correctly in the first place:
 
-1. `move_to(x, y)` to the estimated target position.
-2. `screenshot(monitor=1)` and check that the red cursor marker lands on the target center (not just near it).
-3. Only after confirming, execute `click(x, y)`.
+1. `move_to(x, y, task_id=...)` to the estimated target position.
+2. `screenshot(monitor=1, include_image=true, task_id=...)` and check that the red cursor marker lands on the target center (not just near it). If the task budget is exhausted, crop and inspect the latest saved frame instead of loading another full PNG.
+3. Only after confirming, execute `click(x, y, task_id=...)`.
 
 **Failure stop-loss rule**: if a click at a coordinate does not change the GUI state, allow at most one re-measurement from a fresh screenshot. Do NOT micro-adjust within 3-5 pixels of the same wrong coordinate - re-observe and re-estimate the target from scratch.
 
@@ -184,11 +186,11 @@ The post-click verification above confirms *where* input landed. Use this **pre-
 
 For visual GUI targets, do not estimate raw `click(x, y)` from a scaled chat preview. Instead use the screenshot-based click flow, which binds image pixels to screen coordinates via metadata:
 
-1. `screenshot(monitor=1)` - capture the primary monitor. The response includes `saved_path`, `coordinate_space`, `capture_left`, `capture_top`, and `metadata_path`.
-2. If the target is small or unclear, call `crop_screenshot(screenshot_path, x, y, width, height)` to zoom in. The crop preserves coordinate metadata so clicks still map back to the original screen.
+1. Within an explicit task, call `screenshot(monitor=1, include_image=true, task_id=...)`. The response includes one budgeted inline image plus `saved_path`, `coordinate_space`, `capture_left`, `capture_top`, and `metadata_path`; do not read the same full PNG again.
+2. If the target is small or unclear, call `crop_screenshot(screenshot_path, x, y, width, height, task_id=...)` to zoom in, then read only the small crop if needed. The crop preserves coordinate metadata so clicks still map back to the original screen.
 3. Determine the target's image pixel coordinates `(image_x, image_y)` from the screenshot or crop.
-4. `click_on_screenshot(screenshot_path, image_x, image_y)` - the tool reads the capture metadata, maps image pixels to screen coordinates, and runs the full safety chain (`validate_coordinate`, `inspect_point`, `check_target_window`).
-5. `screenshot(monitor=1)` to verify the state change.
+4. `click_on_screenshot(screenshot_path, image_x, image_y, task_id=...)` - the tool reads the capture metadata, maps image pixels to screen coordinates, and runs the full safety chain (`validate_coordinate`, `inspect_point`, `check_target_window`).
+5. If visual verification is necessary, use another budgeted `screenshot(monitor=1, include_image=true, task_id=...)`; otherwise verify with UIA or task evidence. After budget exhaustion, use paths and small crops.
 
 **Why this matters**: chat clients scale screenshot previews to fit the conversation, so pixel coordinates estimated from the preview are often wrong. `click_on_screenshot` uses the saved PNG's capture metadata (sidecar `.json`) to map image pixels accurately to screen coordinates, then enforces the same primary-screen input safety boundary as raw `click(x, y)`.
 
@@ -206,8 +208,9 @@ Large screenshots, UIA JSON, and base64 image data accumulate in context and deg
 
 - **Do not use** `get_ui_snapshot(scope="desktop", include_screenshot=true)`. It is blocked because it can create huge tool output. Use `scope="foreground"` instead, or `scope="desktop"` without `include_screenshot`. If a desktop snapshot still exceeds the inline budget, the server returns `snapshot_output_too_large`; switch to `find_control` with narrow criteria.
 - **Never call the CLI** `python -m computer_use screenshot` for visual understanding. It outputs base64 PNG to stdout, which enters tool output and context as raw image data.
-- **Use the MCP** `screenshot` **tool** instead; by default it returns only `saved_path`. Do not repeatedly read PNG screenshots into context. Read only the latest screenshot needed for visual reasoning; after 2-3 image reads or any tool response over 60s, stop and summarize.
-- **`include_image=true` opt-in**: on a client that renders image tool results, you may pass `include_image=true` to receive the screenshot inline (a full-resolution `ImageContent` block, returned *in addition to* `saved_path`) and skip the separate file read. This is the one sanctioned exception to "screenshot returns only a path" — the base64 lives in a dedicated `ImageContent` block, never inside the JSON text. Reserve it for screenshots you actually need to reason about visually; keep it off for landing-verification / intermediate checks to save vision tokens and transport bytes. Oversized captures (e.g. `monitor=0`) silently fall back to path-only with `inline_image_skipped`.
+- **Use the MCP** `screenshot` **tool** instead; by default it returns only `saved_path`. On clients that render image tool results, prefer the tracked `screenshot(include_image=true, task_id=...)` path for the few frames that need visual reasoning, then use path-only screenshots and crops.
+- **`include_image=true` has a hard task budget**: the server emits at most three compressed `ImageContent` blocks per explicit task by default. It always preserves the full-resolution `saved_path`. When the response says `inline_image_skipped=context_budget_exhausted`, continue with paths, crops, and structured queries. To regain inline images, both start a new host conversation and create a new explicit task; neither action alone solves both retained host history and persisted task budget.
+- **Know the boundary**: the MCP cannot delete images already present in host conversation history and cannot meter host-side `view_image` / `ReadMediaFile` calls. Do not separately read a screenshot that was already returned inline. If an older frame becomes necessary, use its recorded path and prefer a crop over the full image.
 - **Default** `get_ui_snapshot(scope="foreground", include_screenshot=false)`. Use `scope="desktop"` only when cross-window positioning is needed - desktop JSON can reach hundreds of KB.
 - **Do not read complete tool-output JSON**; use precise filtering or small summaries.
 - **Long-context budget rule**: when a single tool response takes more than 60 seconds, or when consecutive tool outputs are cumulatively large (multiple PNG reads, truncated desktop JSON), stop visual iteration, summarize current state, and start a new session or ask the user to confirm continuing.
@@ -240,7 +243,7 @@ Each full-screen screenshot (whether read via the file tool or returned with `in
 
 When the user asks to summarize or review the execution (e.g. "复盘", "总结一下复盘报告", "复盘一下执行经过", "write a retrospective"), produce a standardized report and persist it with `save_review` so it can be collected for maintainer feedback. Steps:
 
-1. **Gather** from this session what actually happened. If the session has a `task_id`, call `review_task_session(task_id, detail=true)` first for structured evidence.
+1. **Gather** from this session what actually happened. If the session has a `task_id`, call `review_task_session(task_id, summary_only=true)` first. Only call `review_task(trace_id, detail=true)` for a small number of decisive traces identified by the summary; never expand every trace by default.
 2. **Compose** `report_markdown` using this template (required sections always; optional sections write `N/A` when not applicable):
    - **Required**: Task goal · Timeline (key steps and tool calls — the decisive ones, not every call) · Outcome (`succeeded` / `partial` / `failed`) · Failures & symptoms (include `error_kind`; required when outcome is `partial`/`failed`) · Evidence paths.
    - **Optional**: What worked · Root-cause hypothesis · Suggestions · Client + model (pass as args if known; if unsure pass nothing and the tool records `unknown`) · Notes.

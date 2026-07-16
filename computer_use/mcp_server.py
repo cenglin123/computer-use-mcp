@@ -984,6 +984,7 @@ def _dispatch_tool(
             result = review.review_task_session(
                 task_id=args["task_id"],
                 detail=args.get("detail", False),
+                summary_only=args.get("summary_only", False),
             )
         except Exception as exc:
             result = _task_error(exc)
@@ -1797,6 +1798,35 @@ async def _screenshot_result_content(result_text: str) -> list[TextContent | Ima
     if len(encoded) > MAX_INLINE_IMAGE_BASE64_BYTES:
         data["inline_image_skipped"] = "payload_too_large"
         return [TextContent(type="text", text=json.dumps(data))]
+
+    task_id = data.get("task_id")
+    if isinstance(task_id, str) and task_id:
+        try:
+            from computer_use import task_session
+
+            reservation = task_session.reserve_inline_image(task_id, saved_path)
+        except Exception as exc:
+            logging.warning("inline screenshot budget check failed: %s", exc)
+            data["inline_image"] = False
+            data["inline_image_skipped"] = "context_budget_unavailable"
+            data["next_action"] = (
+                "Use the saved_path without inline image and inspect task state."
+            )
+            return [TextContent(type="text", text=json.dumps(data))]
+        visual_context = {
+            key: reservation[key]
+            for key in ("enforced", "limit", "used", "remaining")
+        }
+        data["visual_context"] = visual_context
+        if reservation["allowed"] is False:
+            data["inline_image"] = False
+            data["inline_image_skipped"] = "context_budget_exhausted"
+            data["next_action"] = (
+                "Continue path-only and crop existing screenshots. To receive more "
+                "inline images, start a new host conversation and a new explicit task; "
+                "the MCP server cannot remove images already in host history."
+            )
+            return [TextContent(type="text", text=json.dumps(data))]
 
     data["inline_image"] = True
     data["inline_mime_type"] = mime_type

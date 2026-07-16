@@ -7,6 +7,7 @@ client side.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -122,7 +123,11 @@ def generate_deterministic_report(trace_id: str, goal: str | None = None) -> Pat
     return trace_module.generate_report(trace_id, goal=goal)
 
 
-def review_task_session(task_id: str, detail: bool = False) -> dict[str, Any]:
+def review_task_session(
+    task_id: str,
+    detail: bool = False,
+    summary_only: bool = False,
+) -> dict[str, Any]:
     """Generate a deterministic summary for a business task session."""
     from computer_use import task_session
 
@@ -130,13 +135,32 @@ def review_task_session(task_id: str, detail: bool = False) -> dict[str, Any]:
     reviewed_traces: list[dict[str, Any]] = []
     error_distribution: dict[str, int] = {}
     total_steps = 0
+    review_failure_count = 0
+    review_failure_distribution: dict[str, int] = {}
     trace_data_for_timing: list[dict[str, Any]] = []
     for link in task.get("traces", []):
         trace_id = link.get("trace_id")
         if not isinstance(trace_id, str):
             continue
-        trace_review = review_task(trace_id, detail=detail)
+        try:
+            trace_review = review_task(trace_id, detail=detail and not summary_only)
+        except Exception as exc:
+            failure_kind = (
+                "malformed_trace"
+                if isinstance(exc, (json.JSONDecodeError, UnicodeError))
+                else "trace_review_failed"
+            )
+            trace_review = {
+                "error": failure_kind,
+                "trace_id": trace_id,
+                "error_type": type(exc).__name__,
+            }
         if trace_review.get("error"):
+            review_failure_count += 1
+            failure_kind = str(trace_review.get("error"))
+            review_failure_distribution[failure_kind] = (
+                review_failure_distribution.get(failure_kind, 0) + 1
+            )
             reviewed_traces.append({**link, "review": trace_review})
             continue
         total_steps += trace_review["summary"]["total_steps"]
@@ -160,9 +184,12 @@ def review_task_session(task_id: str, detail: bool = False) -> dict[str, Any]:
         "active_trace_count": task.get("active_trace_count", 0),
         "total_steps": total_steps,
         "error_distribution": error_distribution,
-        "traces": reviewed_traces,
+        "review_failure_count": review_failure_count,
+        "review_failure_distribution": review_failure_distribution,
         "timing_breakdown": _summarize_timing(trace_data_for_timing),
     }
+    if not summary_only:
+        result["traces"] = reviewed_traces
     return result
 
 

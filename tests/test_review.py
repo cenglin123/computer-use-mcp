@@ -82,6 +82,58 @@ def test_review_task_session_summarizes_task_traces() -> None:
     assert result["traces"][0]["review"]["summary"]["total_steps"] == 1
 
 
+def test_review_task_session_summary_only_omits_traces() -> None:
+    task_id = task_session.start_task("summary-only session")["task_id"]
+    trace_module.record_step("trace-summary", 1, "sleep", {"duration": 0})
+    task_session.register_trace(task_id, "trace-summary", kind="atomic", tool="sleep")
+    task_session.complete_trace(task_id, "trace-summary", status="succeeded")
+
+    result = review_mod.review_task_session(task_id, detail=True, summary_only=True)
+
+    assert "traces" not in result
+    assert result["trace_count"] == 1
+    assert result["total_steps"] == 1
+    assert result["review_failure_count"] == 0
+    assert "timing_breakdown" in result
+
+
+def test_review_task_session_summary_only_reports_missing_trace() -> None:
+    task_id = task_session.start_task("missing trace session")["task_id"]
+    task_session.register_trace(task_id, "missing-trace", kind="atomic", tool="sleep")
+
+    result = review_mod.review_task_session(task_id, summary_only=True)
+
+    assert "traces" not in result
+    assert result["review_failure_count"] == 1
+    assert result["review_failure_distribution"] == {"trace_not_found": 1}
+
+
+def test_review_task_session_summary_only_reports_malformed_trace() -> None:
+    task_id = task_session.start_task("malformed trace session")["task_id"]
+    root = trace_module.trace_root("malformed-trace")
+    (root / "trace.jsonl").write_text("{not-json}\n", encoding="utf-8")
+    task_session.register_trace(
+        task_id, "malformed-trace", kind="atomic", tool="sleep"
+    )
+
+    result = review_mod.review_task_session(task_id, summary_only=True)
+
+    assert "traces" not in result
+    assert result["review_failure_count"] == 1
+    assert result["review_failure_distribution"] == {"malformed_trace": 1}
+
+
+def test_review_task_session_summary_only_handles_zero_traces() -> None:
+    task_id = task_session.start_task("empty session")["task_id"]
+
+    result = review_mod.review_task_session(task_id, summary_only=True)
+
+    assert "traces" not in result
+    assert result["trace_count"] == 0
+    assert result["total_steps"] == 0
+    assert result["review_failure_count"] == 0
+
+
 def test_review_task_detail_true_includes_steps() -> None:
     trace_id = "review-detail-001"
     trace_module.write_trace_meta(trace_id, goal="Detail trace")

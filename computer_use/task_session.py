@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import secrets
 import string
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -111,6 +113,109 @@ def _trace_file(root: Path, trace_id: str) -> Path:
     return root / "traces" / f"{trace_id}.json"
 
 
+def _visual_context_dir(root: Path) -> Path:
+    return root / "visual-context"
+
+
+def _configured_inline_limit() -> int:
+    return int(load_config()["image"]["inline"]["max_images_per_task"])
+
+
+def _create_budget_file(path: Path, limit: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {
+        "schema_version": 1,
+        "inline_image_limit": limit,
+        "created_at": _now(),
+    }
+    try:
+        with open(path, "x", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2, sort_keys=True)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+    except FileExistsError:
+        return
+
+
+def _inline_budget(root: Path, task: dict[str, Any]) -> tuple[Path | None, int | None]:
+    if task.get("mode") != "explicit":
+        return None, None
+    budget_path = _visual_context_dir(root) / "budget.json"
+    if not budget_path.exists():
+        if task.get("status") != "active":
+            return None, None
+        _create_budget_file(budget_path, _configured_inline_limit())
+    data = None
+    for attempt in range(5):
+        try:
+            data = json.loads(budget_path.read_text(encoding="utf-8"))
+            break
+        except (FileNotFoundError, json.JSONDecodeError):
+            if attempt == 4:
+                raise
+            time.sleep(0.01)
+    assert data is not None
+    limit = data.get("inline_image_limit")
+    if not isinstance(limit, int) or limit <= 0:
+        raise ValueError("invalid visual context budget")
+    return budget_path, limit
+
+
+def visual_context_state(task_id: str) -> dict[str, Any]:
+    root = _require_task_root(task_id)
+    task = _read_task_json(root)
+    _, limit = _inline_budget(root, task)
+    if limit is None:
+        return {
+            "enforced": False,
+            "limit": None,
+            "used": 0,
+            "remaining": None,
+        }
+    used = len(list(_visual_context_dir(root).glob("inline-*.json")))
+    return {
+        "enforced": True,
+        "limit": limit,
+        "used": used,
+        "remaining": max(0, limit - used),
+    }
+
+
+def reserve_inline_image(task_id: str, screenshot_path: str) -> dict[str, Any]:
+    """Atomically reserve one persisted inline-image slot for an explicit task."""
+    root = _require_task_root(task_id)
+    task = _read_task_json(root)
+    _, limit = _inline_budget(root, task)
+    if limit is None:
+        return {"allowed": True, **visual_context_state(task_id)}
+
+    context_dir = _visual_context_dir(root)
+    for index in range(1, limit + 1):
+        slot = context_dir / f"inline-{index:04d}.json"
+        try:
+            with open(slot, "x", encoding="utf-8") as handle:
+                json.dump(
+                    {
+                        "schema_version": 1,
+                        "sequence": index,
+                        "screenshot_path": screenshot_path,
+                        "created_at": _now(),
+                    },
+                    handle,
+                    ensure_ascii=False,
+                    indent=2,
+                    sort_keys=True,
+                )
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            return {"allowed": True, **visual_context_state(task_id)}
+        except FileExistsError:
+            continue
+    return {"allowed": False, **visual_context_state(task_id)}
+
+
 def _read_trace_links(root: Path) -> list[dict[str, Any]]:
     trace_dir_path = root / "traces"
     if not trace_dir_path.is_dir():
@@ -170,6 +275,11 @@ def start_task(goal: str, *, mode: str = "explicit") -> dict[str, Any]:
         "active_trace_count": 0,
     }
     audit_store.write_json_atomic(root / "task.json", data)
+    if mode == "explicit":
+        _create_budget_file(
+            _visual_context_dir(root) / "budget.json",
+            _configured_inline_limit(),
+        )
     result = get_task(task_id)
     try:
         from computer_use import memory
@@ -267,6 +377,7 @@ def get_task(task_id: str) -> dict[str, Any]:
     data.update(_stats(traces))
     data["task_path"] = str(root)
     data["traces"] = traces
+    data["visual_context"] = visual_context_state(task_id)
     return data
 
 

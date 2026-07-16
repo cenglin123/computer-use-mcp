@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -29,6 +31,102 @@ def test_start_task_creates_explicit_task() -> None:
     assert task["mode"] == "explicit"
     assert task["status"] == "active"
     assert Path(task["task_path"]).is_dir()
+    assert task["visual_context"] == {
+        "enforced": True,
+        "limit": 3,
+        "used": 0,
+        "remaining": 3,
+    }
+
+
+def test_inline_image_budget_is_persisted_and_hard_limited() -> None:
+    task_id = task_session.start_task("visual budget")["task_id"]
+
+    reservations = [
+        task_session.reserve_inline_image(task_id, f"shot-{index}.png")
+        for index in range(4)
+    ]
+
+    assert [item["allowed"] for item in reservations] == [True, True, True, False]
+    assert task_session.visual_context_state(task_id) == {
+        "enforced": True,
+        "limit": 3,
+        "used": 3,
+        "remaining": 0,
+    }
+
+
+def test_inline_image_budget_is_atomic_under_concurrency() -> None:
+    task_id = task_session.start_task("concurrent visual budget")["task_id"]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        reservations = list(
+            pool.map(
+                lambda index: task_session.reserve_inline_image(
+                    task_id, f"shot-{index}.png"
+                ),
+                range(8),
+            )
+        )
+
+    assert sum(item["allowed"] for item in reservations) == 3
+    assert task_session.visual_context_state(task_id)["used"] == 3
+
+
+def test_inline_image_budget_is_independent_per_task() -> None:
+    first = task_session.start_task("first visual budget")["task_id"]
+    second = task_session.start_task("second visual budget")["task_id"]
+
+    task_session.reserve_inline_image(first, "first.png")
+
+    assert task_session.visual_context_state(first)["used"] == 1
+    assert task_session.visual_context_state(second)["used"] == 0
+
+
+def test_inline_image_budget_snapshots_limit_at_task_start(monkeypatch) -> None:
+    monkeypatch.setattr(task_session, "_configured_inline_limit", lambda: 5)
+    task_id = task_session.start_task("snapshotted visual budget")["task_id"]
+    monkeypatch.setattr(task_session, "_configured_inline_limit", lambda: 2)
+
+    assert task_session.visual_context_state(task_id)["limit"] == 5
+
+
+def test_old_explicit_task_lazily_adopts_budget() -> None:
+    task = task_session.start_task("old explicit task")
+    shutil.rmtree(Path(task["task_path"]) / "visual-context")
+
+    state = task_session.visual_context_state(task["task_id"])
+
+    assert state == {"enforced": True, "limit": 3, "used": 0, "remaining": 3}
+
+
+def test_old_closed_task_does_not_create_budget_on_read() -> None:
+    task = task_session.start_task("old closed task")
+    task_session.finish_task(task["task_id"], cancel=True)
+    context_dir = Path(task["task_path"]) / "visual-context"
+    shutil.rmtree(context_dir)
+
+    state = task_session.visual_context_state(task["task_id"])
+
+    assert state["enforced"] is False
+    assert not context_dir.exists()
+
+
+def test_standalone_task_does_not_enforce_inline_budget() -> None:
+    task_id = task_session.start_standalone_task()["task_id"]
+
+    reservations = [
+        task_session.reserve_inline_image(task_id, f"shot-{index}.png")
+        for index in range(5)
+    ]
+
+    assert all(item["allowed"] for item in reservations)
+    assert task_session.visual_context_state(task_id) == {
+        "enforced": False,
+        "limit": None,
+        "used": 0,
+        "remaining": None,
+    }
 
 
 def test_register_complete_and_finish_task() -> None:

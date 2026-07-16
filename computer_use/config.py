@@ -50,6 +50,7 @@ _DEFAULTS: dict[str, Any] = {
         "inline": {
             "max_width": 1600,
             "jpeg_quality": 75,
+            "max_images_per_task": 3,
         },
     },
     "memory": {
@@ -73,6 +74,16 @@ def _expand_user(value: Any) -> Any:
     if isinstance(value, str) and value.startswith("~/"):
         return Path(os.path.expanduser(value))
     return value
+
+
+def _positive_int(value: Any, default: int) -> int:
+    if isinstance(value, (bool, float)):
+        return default
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
 
 
 def _load_config(path: Path | None = None) -> dict[str, Any]:
@@ -140,6 +151,13 @@ def _load_config(path: Path | None = None) -> dict[str, Any]:
         ),
         "jpeg_quality": int(
             inline_cfg.get("jpeg_quality", _DEFAULTS["image"]["inline"]["jpeg_quality"])
+        ),
+        "max_images_per_task": _positive_int(
+            inline_cfg.get(
+                "max_images_per_task",
+                _DEFAULTS["image"]["inline"]["max_images_per_task"],
+            ),
+            _DEFAULTS["image"]["inline"]["max_images_per_task"],
         ),
     }
 

@@ -182,6 +182,62 @@ def test_screenshot_inline_appends_full_image(tmp_path) -> None:
     assert image.data not in text.text
 
 
+def test_screenshot_inline_budget_degrades_fourth_image(tmp_path, monkeypatch) -> None:
+    import asyncio
+    import computer_use.mcp_server as server
+    import computer_use.task_session as task_session
+    from PIL import Image
+
+    monkeypatch.setattr(task_session, "task_dir", lambda: tmp_path / "tasks")
+    task_id = task_session.start_task("inline screenshot budget")["task_id"]
+    png = tmp_path / "shot.png"
+    Image.new("RGB", (100, 50), color=(100, 200, 50)).save(png, format="PNG")
+
+    results = [
+        asyncio.run(
+            server._screenshot_result_content(_png_result(png, {"task_id": task_id}))
+        )
+        for _ in range(4)
+    ]
+
+    assert [len(result) for result in results] == [2, 2, 2, 1]
+    fourth = json.loads(results[3][0].text)
+    assert fourth["inline_image"] is False
+    assert fourth["inline_image_skipped"] == "context_budget_exhausted"
+    assert fourth["visual_context"] == {
+        "enforced": True,
+        "limit": 3,
+        "used": 3,
+        "remaining": 0,
+    }
+    assert fourth["saved_path"] == str(png)
+
+
+def test_screenshot_inline_encoding_failure_does_not_consume_budget(
+    tmp_path, monkeypatch
+) -> None:
+    import asyncio
+    import computer_use.mcp_server as server
+    import computer_use.task_session as task_session
+    from PIL import Image
+
+    monkeypatch.setattr(task_session, "task_dir", lambda: tmp_path / "tasks")
+    task_id = task_session.start_task("failed image encoding")["task_id"]
+    png = tmp_path / "shot.png"
+    Image.new("RGB", (100, 50), color=(100, 200, 50)).save(png, format="PNG")
+
+    def fail_encoding(_path, _config):
+        raise OSError("encoding failed")
+
+    monkeypatch.setattr(server, "_encode_inline_image", fail_encoding)
+    result = asyncio.run(
+        server._screenshot_result_content(_png_result(png, {"task_id": task_id}))
+    )
+
+    assert len(result) == 1
+    assert task_session.visual_context_state(task_id)["used"] == 0
+
+
 def test_screenshot_inline_missing_file_degrades(tmp_path) -> None:
     import asyncio
     import computer_use.mcp_server as server
@@ -203,15 +259,18 @@ def test_screenshot_inline_error_result_passthrough() -> None:
     assert content[0].text == err
 
 
-def test_screenshot_inline_too_large_skips(tmp_path) -> None:
+def test_screenshot_inline_too_large_skips(tmp_path, monkeypatch) -> None:
     import asyncio
     import os
     import computer_use.mcp_server as server
+    import computer_use.task_session as task_session
     from PIL import Image
 
     # Lower the base64 budget so a modest noise image triggers the gate
     orig_limit = server.MAX_INLINE_IMAGE_BASE64_BYTES
     server.MAX_INLINE_IMAGE_BASE64_BYTES = 200_000
+    monkeypatch.setattr(task_session, "task_dir", lambda: tmp_path / "tasks")
+    task_id = task_session.start_task("oversized inline image")["task_id"]
 
     png = tmp_path / "big.png"
     # Random noise defeats DCT compression
@@ -219,9 +278,14 @@ def test_screenshot_inline_too_large_skips(tmp_path) -> None:
     Image.frombytes("RGB", (1920, 1080), pixels).save(png, format="PNG")
 
     try:
-        content = asyncio.run(server._screenshot_result_content(_png_result(png)))
+        content = asyncio.run(
+            server._screenshot_result_content(
+                _png_result(png, {"task_id": task_id})
+            )
+        )
         assert len(content) == 1
         assert json.loads(content[0].text)["inline_image_skipped"] == "payload_too_large"
+        assert task_session.visual_context_state(task_id)["used"] == 0
     finally:
         server.MAX_INLINE_IMAGE_BASE64_BYTES = orig_limit
     assert json.loads(content[0].text)["inline_image_skipped"] == "payload_too_large"
@@ -2736,6 +2800,30 @@ def test_review_task_session_dispatch_delegates_to_review_module(
     assert "review" in data["traces"][0]
     assert "steps" in data["traces"][0]["review"]
     assert len(data["traces"][0]["review"]["steps"]) == 1
+
+
+def test_review_task_session_dispatch_supports_summary_only(tmp_path, monkeypatch):
+    import computer_use.task_session as task_session
+
+    monkeypatch.setattr(task_session, "task_dir", lambda: tmp_path / "tasks")
+    task_id = task_session.start_task("summary dispatch")["task_id"]
+
+    data = json.loads(
+        _call_tool(
+            "review_task_session",
+            {"task_id": task_id, "detail": True, "summary_only": True},
+        )
+    )
+
+    assert "traces" not in data
+    assert data["trace_count"] == 0
+
+
+def test_summary_only_is_on_review_task_session_schema_only():
+    by_name = {tool.name: tool for tool in TOOLS}
+
+    assert "summary_only" in by_name["review_task_session"].inputSchema["properties"]
+    assert "summary_only" not in by_name["review_task"].inputSchema["properties"]
 
 
 def test_review_task_session_dispatch_returns_task_not_found(tmp_path, monkeypatch):

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+import yaml
+
 from computer_use import config
 
 
@@ -18,6 +21,7 @@ def test_load_config_defaults(tmp_path: Path) -> None:
     assert cfg["safety"]["sensitive_window_classes"] == []
     assert cfg["safety"]["screenshot_sensitive_window_check"] is True
     assert cfg["display"]["default_monitor"] == 1
+    assert cfg["image"]["inline"]["max_images_per_task"] == 3
     assert cfg["memory"]["enabled"] is False
     assert cfg["memory"]["retrieval"] is False
 
@@ -41,6 +45,9 @@ memory:
   enabled: true
   retrieval: true
   min_retrieval_evidence: 3
+image:
+  inline:
+    max_images_per_task: 5
 """,
         encoding="utf-8",
     )
@@ -56,6 +63,31 @@ memory:
     assert cfg["memory"]["enabled"] is True
     assert cfg["memory"]["retrieval"] is True
     assert cfg["memory"]["min_retrieval_evidence"] == 3
+    assert cfg["image"]["inline"]["max_images_per_task"] == 5
+
+
+@pytest.mark.parametrize("value", [0, -1, "invalid", True, 3.5])
+def test_inline_image_budget_invalid_value_falls_back(
+    tmp_path: Path, value: object
+) -> None:
+    config.reset_config_cache()
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        f"image:\n  inline:\n    max_images_per_task: {value}\n",
+        encoding="utf-8",
+    )
+
+    cfg = config.load_config(path)
+
+    assert cfg["image"]["inline"]["max_images_per_task"] == 3
+
+
+def test_example_config_is_valid_yaml() -> None:
+    path = Path(__file__).parents[1] / "config.example.yaml"
+
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+
+    assert cfg["image"]["inline"]["max_images_per_task"] == 3
 
 
 def test_load_config_uses_environment_override(tmp_path: Path, monkeypatch) -> None:

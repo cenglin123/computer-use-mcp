@@ -33,6 +33,7 @@
 | 失败事件沉淀门槛 | [docs/problems/bugfix/memory-failure-incident-gate.md](docs/problems/bugfix/memory-failure-incident-gate.md) |
 | OpenCode MCP 环境字段修复 | [docs/problems/bugfix/install-config-env-vs-environment.md](docs/problems/bugfix/install-config-env-vs-environment.md) |
 | 计划验收收口修复 | [docs/problems/bugfix/review-acceptance-hardening.md](docs/problems/bugfix/review-acceptance-hardening.md) |
+| 长时视觉上下文累积修复 | [docs/problems/bugfix/visual-context-accumulation.md](docs/problems/bugfix/visual-context-accumulation.md) |
 | 技能库论文参考 | [docs/refs/skillos-notes.md](docs/refs/skillos-notes.md) |
 | 文档一致性审计 | [docs/audit-checklist.md](docs/audit-checklist.md) |
 | 审计日志 | [docs/audit-log.md](docs/audit-log.md) |
