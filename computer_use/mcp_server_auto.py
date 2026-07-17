@@ -26,6 +26,9 @@ logger = logging.getLogger(__name__)
 #: How long to wait for network-bound git operations before giving up.
 GIT_TIMEOUT = 30
 
+#: How long to wait for pip install before giving up (can be slow on slow networks).
+PIP_TIMEOUT = 120
+
 
 def _repo_root() -> Path:
     """Return the repository root inferred from this module's location.
@@ -88,13 +91,13 @@ def _update_repo() -> None:
     if pull.returncode != 0:
         raise RuntimeError(f"git pull --ff-only failed: {pull.stderr}")
 
-    pip = _run([sys.executable, "-m", "pip", "install", "-e", ".", "--upgrade"])
+    pip = _run([sys.executable, "-m", "pip", "install", "-e", ".", "--upgrade"], timeout=PIP_TIMEOUT)
     if pip.returncode != 0:
         raise RuntimeError(f"pip install failed: {pip.stderr}")
 
     sync_script = _repo_root() / "scripts" / "sync_global_skill.py"
     if sync_script.exists():
-        sync = _run([sys.executable, str(sync_script)])
+        sync = _run([sys.executable, str(sync_script)], timeout=PIP_TIMEOUT)
         if sync.returncode != 0:
             logger.warning("sync_global_skill.py failed: %s", sync.stderr)
     else:
@@ -112,8 +115,11 @@ def _configure_logging() -> None:
     """Attach a stderr handler to the wrapper's logger only.
 
     Avoids reconfiguring the root logger so that the underlying server's file
-    logging remains intact.
+    logging remains intact. Safe to call multiple times.
     """
+    if logger.handlers:
+        return
+
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(
         logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")

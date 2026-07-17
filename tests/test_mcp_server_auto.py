@@ -165,10 +165,33 @@ def test_repo_root_derived_from_module_file():
 
 
 def test_configure_logging_does_not_add_multiple_handlers():
-    """Ensure repeated main() calls do not accumulate stderr handlers."""
+    """Ensure repeated calls do not accumulate stderr handlers."""
     original_handlers = list(logger.handlers)
+    # Clear any existing stream handlers so we can count freshly added ones.
+    logger.handlers[:] = [h for h in logger.handlers if not isinstance(h, logging.StreamHandler)]
     auto._configure_logging()
     auto._configure_logging()
-    assert any(isinstance(h, logging.StreamHandler) for h in logger.handlers)
-    # Reset for cleanliness
+    stream_handlers = [h for h in logger.handlers if isinstance(h, logging.StreamHandler)]
+    assert len(stream_handlers) == 1
+    # Restore original handlers for cleanliness
     logger.handlers[:] = original_handlers
+
+
+def test_update_repo_uses_timeouts_for_pip_and_sync(tmp_path):
+    """Verify pip install and sync script calls receive timeouts."""
+    repo = _make_repo_root(tmp_path)
+    scripts_dir = repo / "scripts"
+    scripts_dir.mkdir()
+    (scripts_dir / "sync_global_skill.py").write_text("print('synced')", encoding="utf-8")
+
+    with patch("computer_use.mcp_server_auto._repo_root", return_value=repo):
+        with patch("subprocess.run") as mock_run:
+            mock_run.return_value = MagicMock(returncode=0, stderr="")
+            auto._update_repo()
+            assert mock_run.call_count == 3
+            # First call: git pull (GIT_TIMEOUT)
+            assert mock_run.call_args_list[0].kwargs.get("timeout") == auto.GIT_TIMEOUT
+            # Second call: pip install (PIP_TIMEOUT)
+            assert mock_run.call_args_list[1].kwargs.get("timeout") == auto.PIP_TIMEOUT
+            # Third call: sync script (PIP_TIMEOUT)
+            assert mock_run.call_args_list[2].kwargs.get("timeout") == auto.PIP_TIMEOUT
