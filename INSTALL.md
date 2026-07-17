@@ -115,8 +115,14 @@ environment variance — adapt, but verify.
    - `command` = **absolute path** to `<checkout>\.venv\Scripts\python.exe`
      (JSON requires escaped backslashes: `C:\\...`).
    - args = `-m computer_use.mcp_server`.
-   - env `PYTHONUTF8=1` (strongly recommended on Chinese-locale Windows — without it CJK output may garble).
-   - stdio transport; no port, no URL.
+- env `PYTHONUTF8=1` (strongly recommended on Chinese-locale Windows — without it CJK output may garble).
+- stdio transport; no port, no URL.
+
+**Auto-update option**: If the user wants the server to stay current with GitHub
+automatically, use `-m computer_use.mcp_server_auto` instead of
+`-m computer_use.mcp_server`. The auto-update entry point checks for new
+commits on every start, pulls, reinstalls, syncs the SKILL, and falls back to
+the current version if any step fails. See [AGENTS.md](AGENTS.md) for details.
 
 **Known trap**: OpenCode's field is `environment`, **not** `env`, and its
 `command` is a single array including the args. See
@@ -191,6 +197,8 @@ whether the SKILL was installed to `~/.claude/skills/`, and any doctor warnings.
 
 ## Step 7 — Updating an existing installation
 
+### Manual update
+
 ```powershell
 cd <checkout>
 git fetch --tags
@@ -207,6 +215,21 @@ versions and surface anything relevant to the user.
 
 If `git pull` reports local changes blocking the update, show the user
 `git status` output and ask — never discard local changes on your own.
+
+### Auto-update alternative
+
+Instead of running Step 7 manually, register the auto-update entry point in the
+MCP client config:
+
+```powershell
+# args for the MCP client config
+-m computer_use.mcp_server_auto
+```
+
+This entry point checks GitHub on every server start, pulls the latest code,
+reinstalls the package, syncs the global SKILL, and falls back to the current
+installed version if any step fails. The manual `mcp_server` entry point remains
+unchanged for users who prefer to control updates themselves.
 
 ## Uninstall
 
