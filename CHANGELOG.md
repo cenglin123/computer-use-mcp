@@ -6,6 +6,15 @@
 - 当前工作状态写在 docs/CURRENT.md；CHANGELOG 只记录历史变更。
 -->
 
+## 2026-07-17
+
+### feat: auto-update MCP server wrapper
+
+#### 变更内容
+- Add computer_use.mcp_server_auto; checks GitHub on startup, pulls/reinstalls/syncs SKILL, falls back to current version on failure. Documented in AGENTS.md and INSTALL.md.
+
+---
+
 ## 2026-07-15
 
 ### GitHub 分发体系第一阶段：INSTALL.md + MIT LICENSE + v0.1.0
