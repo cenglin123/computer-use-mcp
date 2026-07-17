@@ -18,6 +18,28 @@
 
 本项目使用 copy 模式。
 
+## 更新 MCP 服务器
+
+项目提供两种更新方式，agent 接手时无需反复询问用户：
+
+- **手动更新**：使用 `python -m computer_use.mcp_server`，由用户/Agent 在需要时执行 `git pull` + `pip install -e .` + 重载 MCP 客户端。适合想完全控制更新时机或网络不稳定的场景。
+- **自动更新**：使用 `python -m computer_use.mcp_server_auto`，每次启动时检查上游是否有新 commit，有新提交则自动拉取、重装并同步 SKILL；任何更新失败都会回退到当前已安装的 server 版本。类似 `chrome-devtools-mcp` 的 `npx -y ...@latest` 模式。
+
+OpenCode 配置示例（自动更新）：
+
+```json
+"computer-use": {
+  "command": [
+    "D:\\\\project\\\\computer-use-mcp\\\\.venv\\\\Scripts\\\\python.exe",
+    "-m", "computer_use.mcp_server_auto"
+  ],
+  "enabled": true,
+  "type": "local"
+}
+```
+
+agent 收到"更新 MCP 工具"请求时，先检查当前 OpenCode 配置使用的是哪个入口；若已是 `mcp_server_auto`，只需重载 MCP 客户端即可触发更新。若用户希望切换模式，展示上述配置并说明差异后协助修改。
+
 ## 信息导航
 
 - 文档总索引：[STRUCTURE.md](STRUCTURE.md)
