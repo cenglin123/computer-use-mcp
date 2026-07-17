@@ -21,15 +21,17 @@ Provide an optional, git-based auto-update wrapper that:
 
 ## Approach
 
-Add a new module `computer_use/mcp_server_auto.py` that acts as a drop-in replacement for `computer_use/mcp_server`. The MCP client starts the wrapper instead of the server directly. The wrapper performs the update dance, then imports and runs the real server entry point.
+Add a new module `computer_use/mcp_server_auto.py` that acts as a drop-in replacement for `computer_use.mcp_server`. The MCP client starts the wrapper instead of the server directly. The wrapper determines the repository root from its own module path, performs the update dance in that directory, and then imports and runs the real server entry point.
 
 ## Components
 
 - `computer_use/mcp_server_auto.py` — new wrapper module.
-  - `should_update()` — checks whether `HEAD` is behind `@{u}` after a `git fetch`.
-  - `update_repo()` — runs `git pull --ff-only`, `pip install -e . --upgrade`, and `scripts/sync_global_skill.py`.
+  - `_repo_root()` — derives the checkout root from `__file__` so the wrapper works regardless of the MCP client's working directory.
+  - `_commits_behind()` — checks whether `HEAD..@{u}` contains any commits (strictly-behind test).
+  - `_should_update()` — runs `git fetch` and returns `True` only when upstream has commits local does not.
+  - `_update_repo()` — runs `git pull --ff-only`, `pip install -e . --upgrade`, and `scripts/sync_global_skill.py`.
+  - `_start_server()` — delegates to `computer_use.mcp_server.main()`.
   - `main()` — orchestrates check → update → start server, with failure fallback.
-  - `sys.argv` is preserved so the wrapper is transparent to the underlying server.
 
 ## Flow
 
@@ -37,17 +39,20 @@ Add a new module `computer_use/mcp_server_auto.py` that acts as a drop-in replac
 MCP client spawns: python -m computer_use.mcp_server_auto
   |
   v
-Is the current directory a git repo?
+Derive repo root from __file__
+  |
+  v
+Is the repo root a git repo?
   |
   +-- No  --> start server with warning
   |
   v
-git fetch --quiet
+git fetch --quiet (with timeout)
   |
   v
-HEAD == @{u}?
+Does HEAD..@{u} contain any commits?
   |
-  +-- Yes --> start server
+  +-- No  --> start server
   |
   v
 Try update:

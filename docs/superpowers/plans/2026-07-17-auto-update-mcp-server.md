@@ -4,7 +4,7 @@
 
 **Goal:** Add an optional `python -m computer_use.mcp_server_auto` wrapper that checks for upstream GitHub updates on startup, pulls/reinstalls/syncs the SKILL when updates exist, and falls back to the current installed version on any failure.
 
-**Architecture:** A thin `computer_use/mcp_server_auto.py` wrapper delegates to the existing `computer_use.mcp_server` after performing an optional git-based update. The wrapper is transparent to the MCP client (preserves `sys.argv`) and does not modify the existing server entry point.
+**Architecture:** A thin `computer_use/mcp_server_auto.py` wrapper delegates to the existing `computer_use.mcp_server` after performing an optional git-based update. The wrapper derives the repository root from its own module path so it works regardless of the MCP client's working directory, and it does not modify the existing server entry point.
 
 **Tech Stack:** Python 3.11+, `subprocess`, `pathlib`, `git`, `pip`, `setuptools` editable install, existing `scripts/sync_global_skill.py`.
 
@@ -21,40 +21,42 @@
 ```python
 from __future__ import annotations
 
-import sys
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import computer_use.mcp_server_auto as auto
 
 
-def test_should_update_false_when_no_git_repo(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    assert auto._should_update() is False
+def _make_repo_root(tmp_path: Path):
+    (tmp_path / ".git").mkdir(parents=True, exist_ok=True)
+    return tmp_path
 
 
-def test_should_update_false_when_already_up_to_date(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    # Simulate a git repo where HEAD == upstream
-    (tmp_path / ".git").mkdir()
-    with patch("subprocess.run") as mock_run:
-        mock_run.return_value = MagicMock(returncode=0)
-        with patch("computer_use.mcp_server_auto._head_commit", return_value="abc") as mock_head:
-            with patch("computer_use.mcp_server_auto._upstream_commit", return_value="abc") as mock_up:
+def test_should_update_false_when_no_git_repo(tmp_path):
+    with patch("computer_use.mcp_server_auto._repo_root", return_value=tmp_path):
+        assert auto._should_update() is False
+
+
+def test_should_update_false_when_already_up_to_date(tmp_path):
+    repo = _make_repo_root(tmp_path)
+    with patch("computer_use.mcp_server_auto._repo_root", return_value=repo):
+        with patch("subprocess.run") as mock_run:
+            mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+            with patch("computer_use.mcp_server_auto._commits_behind", return_value=[]):
                 assert auto._should_update() is False
 
 
-def test_should_update_true_when_behind(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / ".git").mkdir()
-    with patch("subprocess.run") as mock_run:
-        mock_run.return_value = MagicMock(returncode=0)
-        with patch("computer_use.mcp_server_auto._head_commit", return_value="abc"):
-            with patch("computer_use.mcp_server_auto._upstream_commit", return_value="def"):
+def test_should_update_true_when_behind(tmp_path):
+    repo = _make_repo_root(tmp_path)
+    with patch("computer_use.mcp_server_auto._repo_root", return_value=repo):
+        with patch("subprocess.run") as mock_run:
+            mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+            with patch("computer_use.mcp_server_auto._commits_behind", return_value=["def"]):
                 assert auto._should_update() is True
 
 
-def test_main_starts_server_even_on_update_failure(monkeypatch):
+def test_main_starts_server_even_on_update_failure():
     with patch("computer_use.mcp_server_auto._should_update", side_effect=RuntimeError("git broken")):
         with patch("computer_use.mcp_server_auto._start_server") as mock_start:
             auto.main()
@@ -78,65 +80,62 @@ import sys
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+GIT_TIMEOUT = 30
+
+
+def _repo_root() -> Path:
+    """Derive the checkout root from this module's location."""
+    return Path(__file__).resolve().parent.parent
 
 
 def _run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
-    """Run a subprocess command and return its result."""
+    """Run a subprocess command in the repo root and return its result."""
     return subprocess.run(
         cmd,
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
+        cwd=_repo_root(),
         **kwargs,
     )
 
 
 def _is_git_repo() -> bool:
-    return Path(".git").is_dir()
+    return (_repo_root() / ".git").is_dir()
 
 
-def _head_commit() -> str:
-    result = _run(["git", "rev-parse", "HEAD"])
+def _commits_behind() -> list[str]:
+    """Return commits that exist upstream but not in the current HEAD."""
+    result = _run(["git", "rev-list", "HEAD..@{u}"], timeout=GIT_TIMEOUT)
     if result.returncode != 0:
-        raise RuntimeError(f"git rev-parse HEAD failed: {result.stderr}")
-    return result.stdout.strip()
-
-
-def _upstream_commit() -> str:
-    result = _run(["git", "rev-parse", "@{u}"])
-    if result.returncode != 0:
-        raise RuntimeError(f"git rev-parse @{{u}} failed: {result.stderr}")
-    return result.stdout.strip()
+        raise RuntimeError(f"git rev-list HEAD..@{{u}} failed: {result.stderr}")
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
 def _should_update() -> bool:
-    """Return True if the local HEAD is behind the upstream tracking branch."""
+    """Return True only if local HEAD is strictly behind upstream."""
     if not _is_git_repo():
         logger.warning("Not a git repository; skipping auto-update.")
         return False
 
-    fetch_result = _run(["git", "fetch", "--quiet"])
+    fetch_result = _run(["git", "fetch", "--quiet"], timeout=GIT_TIMEOUT)
     if fetch_result.returncode != 0:
         logger.warning("git fetch failed: %s", fetch_result.stderr.strip())
         return False
 
     try:
-        head = _head_commit()
-        upstream = _upstream_commit()
+        behind = _commits_behind()
     except RuntimeError as exc:
         logger.warning("Could not determine git commits: %s", exc)
         return False
 
-    if head == upstream:
-        return False
-
-    return True
+    return bool(behind)
 
 
 def _update_repo() -> None:
     """Pull latest code, reinstall package, and sync global SKILL."""
-    pull = _run(["git", "pull", "--ff-only"])
+    pull = _run(["git", "pull", "--ff-only"], timeout=GIT_TIMEOUT)
     if pull.returncode != 0:
         raise RuntimeError(f"git pull --ff-only failed: {pull.stderr}")
 
@@ -144,7 +143,7 @@ def _update_repo() -> None:
     if pip.returncode != 0:
         raise RuntimeError(f"pip install failed: {pip.stderr}")
 
-    sync_script = Path("scripts") / "sync_global_skill.py"
+    sync_script = _repo_root() / "scripts" / "sync_global_skill.py"
     if sync_script.exists():
         sync = _run([sys.executable, str(sync_script)])
         if sync.returncode != 0:
@@ -154,17 +153,24 @@ def _update_repo() -> None:
 
 
 def _start_server() -> None:
-    """Run the underlying MCP server module with the same arguments."""
+    """Run the underlying MCP server module."""
     from computer_use import mcp_server
 
     mcp_server.main()
 
 
-def main() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+def _configure_logging() -> None:
+    """Attach a stderr handler to the wrapper's logger only."""
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
     )
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+
+
+def main() -> None:
+    _configure_logging()
 
     try:
         if _should_update():
@@ -303,15 +309,15 @@ Expected: All tests pass.
 
 - [ ] **Step 2: Smoke test the wrapper**
 
-Run: `D:\project\computer-use-mcp\.venv\Scripts\python.exe -m computer_use.mcp_server_auto --help`
-
-Expected: The server starts or prints help (no crash). If the server expects no `--help` flag, run it with a timeout instead:
+Run the wrapper with a short timeout to confirm it starts without crashing:
 
 ```powershell
-Start-Process -FilePath D:\project\computer-use-mcp\.venv\Scripts\python.exe -ArgumentList "-m computer_use.mcp_server_auto" -NoNewWindow -PassThru | ForEach-Object { Start-Sleep 2; $_.Kill() }
+$proc = Start-Process -FilePath D:\project\computer-use-mcp\.venv\Scripts\python.exe -ArgumentList "-m computer_use.mcp_server_auto" -NoNewWindow -PassThru -WorkingDirectory D:\project\computer-use-mcp
+Start-Sleep 3
+if (-not $proc.HasExited) { $proc.Kill() }
 ```
 
-Expected: Process starts and exits after 2 seconds without errors.
+Expected: Process starts and exits (either cleanly or killed) without errors.
 
 - [ ] **Step 3: Verify git is clean except for planned changes**
 
