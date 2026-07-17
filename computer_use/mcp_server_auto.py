@@ -40,22 +40,16 @@ def _is_git_repo() -> bool:
     return Path(".git").is_dir()
 
 
-def _head_commit() -> str:
-    result = _run(["git", "rev-parse", "HEAD"])
+def _commits_behind() -> list[str]:
+    """Return commits that exist upstream but not in the current HEAD."""
+    result = _run(["git", "rev-list", "HEAD..@{u}"])
     if result.returncode != 0:
-        raise RuntimeError(f"git rev-parse HEAD failed: {result.stderr}")
-    return result.stdout.strip()
-
-
-def _upstream_commit() -> str:
-    result = _run(["git", "rev-parse", "@{u}"])
-    if result.returncode != 0:
-        raise RuntimeError(f"git rev-parse @{{u}} failed: {result.stderr}")
-    return result.stdout.strip()
+        raise RuntimeError(f"git rev-list HEAD..@{{u}} failed: {result.stderr}")
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
 def _should_update() -> bool:
-    """Return True if the local HEAD is behind the upstream tracking branch."""
+    """Return True only if the local HEAD is strictly behind the upstream tracking branch."""
     if not _is_git_repo():
         logger.warning("Not a git repository; skipping auto-update.")
         return False
@@ -66,16 +60,12 @@ def _should_update() -> bool:
         return False
 
     try:
-        head = _head_commit()
-        upstream = _upstream_commit()
+        behind = _commits_behind()
     except RuntimeError as exc:
         logger.warning("Could not determine git commits: %s", exc)
         return False
 
-    if head == upstream:
-        return False
-
-    return True
+    return bool(behind)
 
 
 def _update_repo() -> None:

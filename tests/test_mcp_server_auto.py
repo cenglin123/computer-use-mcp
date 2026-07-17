@@ -16,9 +16,8 @@ def test_should_update_false_when_already_up_to_date(tmp_path, monkeypatch):
     (tmp_path / ".git").mkdir()
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(returncode=0)
-        with patch("computer_use.mcp_server_auto._head_commit", return_value="abc"):
-            with patch("computer_use.mcp_server_auto._upstream_commit", return_value="abc"):
-                assert auto._should_update() is False
+        with patch("computer_use.mcp_server_auto._commits_behind", return_value=[]) as mock_behind:
+            assert auto._should_update() is False
 
 
 def test_should_update_true_when_behind(tmp_path, monkeypatch):
@@ -26,9 +25,17 @@ def test_should_update_true_when_behind(tmp_path, monkeypatch):
     (tmp_path / ".git").mkdir()
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(returncode=0)
-        with patch("computer_use.mcp_server_auto._head_commit", return_value="abc"):
-            with patch("computer_use.mcp_server_auto._upstream_commit", return_value="def"):
-                assert auto._should_update() is True
+        with patch("computer_use.mcp_server_auto._commits_behind", return_value=["def"]):
+            assert auto._should_update() is True
+
+
+def test_should_update_false_when_ahead(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".git").mkdir()
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value = MagicMock(returncode=0)
+        with patch("computer_use.mcp_server_auto._commits_behind", return_value=[]) as mock_behind:
+            assert auto._should_update() is False
 
 
 def test_main_starts_server_even_on_update_failure():
@@ -82,10 +89,18 @@ def test_update_repo_raises_on_pip_failure(tmp_path, monkeypatch):
             assert "pip" in str(exc).lower()
 
 
-def test_run_finds_git_executable(tmp_path, monkeypatch):
+def test_commits_behind_parses_rev_list_output(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".git").mkdir()
     with patch("subprocess.run") as mock_run:
-        mock_run.return_value = MagicMock(returncode=0, stdout="abc", stderr="")
-        assert auto._head_commit() == "abc"
+        mock_run.return_value = MagicMock(returncode=0, stdout="abc\ndef\n", stderr="")
+        assert auto._commits_behind() == ["abc", "def"]
         mock_run.assert_called_once()
+
+
+def test_commits_behind_empty_when_up_to_date(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".git").mkdir()
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+        assert auto._commits_behind() == []
