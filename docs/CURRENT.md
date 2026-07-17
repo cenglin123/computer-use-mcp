@@ -9,7 +9,7 @@
 
 - 新增 `computer_use/mcp_server_auto.py`：每次启动时检查 GitHub 是否有新 commit，自动拉取、重装并同步 SKILL；失败时回退到当前已安装 server 版本。
 - `AGENTS.md` / `INSTALL.md` 已增加手动更新与自动更新两种模式的说明，后续 agent 接手时无需反复询问用户。
-- 全量测试通过（508 passed，3 skipped）。
+- 全量测试通过（514 passed，3 skipped）。
 
 **第二阶段 backlog**（未开始，按用户反馈数据决定优先级）：
 
