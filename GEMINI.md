@@ -18,6 +18,28 @@
 
 本项目使用 copy 模式。
 
+## 更新 MCP 服务器
+
+项目提供两种更新方式，agent 接手时无需反复询问用户：
+
+- **手动更新**：使用 `python -m computer_use.mcp_server`，由用户/Agent 在需要时执行 `git pull` + `pip install -e .` + 重载 MCP 客户端。适合想完全控制更新时机或网络不稳定的场景。
+- **自动更新**：使用 `python -m computer_use.mcp_server_auto`，每次启动时检查上游是否有新 commit，有新提交则自动拉取、重装并同步 SKILL；任何更新失败都会回退到当前已安装的 server 版本。类似 `chrome-devtools-mcp` 的 `npx -y ...@latest` 模式。
+
+OpenCode 配置示例（自动更新）：
+
+```json
+"computer-use": {
+  "command": [
+    "D:\\\\project\\\\computer-use-mcp\\\\.venv\\\\Scripts\\\\python.exe",
+    "-m", "computer_use.mcp_server_auto"
+  ],
+  "enabled": true,
+  "type": "local"
+}
+```
+
+agent 收到"更新 MCP 工具"请求时，先检查当前 OpenCode 配置使用的是哪个入口；若已是 `mcp_server_auto`，只需重载 MCP 客户端即可触发更新。若用户希望切换模式，展示上述配置并说明差异后协助修改。
+
 ## 信息导航
 
 - 文档总索引：[STRUCTURE.md](STRUCTURE.md)
@@ -35,7 +57,7 @@
 
 - **用户**：中文交互；偏好先规划再执行，重要任务走 converge 评审；关注工具执行效率与安全性。
 - **项目上下文**：Windows GUI 自动化 MCP；`pyautogui`+可选`uiautomation`；无OCR；截图只返路径；默认状态根`~/.computer-use/`；可选自动复盘记忆默认关闭。
-- **关键教训**：视觉/UIA/Shell优先；自绘界面回退视觉；等待优先事件工具；长任务用`batch`；MCP只做键鼠宏和观察；运行时白名单分层；隐私文件不推送；超大型计划走ultraverge；中断按证据闭合度裁决；记忆外发从固定统计白名单重建，仓库导出需人工改写与隐私确认；候选区分同义、模糊和矛盾并保留人工晋升审计链。
+- **关键教训**：视觉/UIA/Shell优先；自绘界面回退视觉；等待优先事件工具；长任务用`batch`；MCP只做键鼠宏和观察；运行时白名单分层；隐私文件不推送；超大型计划走ultraverge；中断按证据闭合度裁决；记忆外发从固定统计白名单重建，仓库导出需人工改写与隐私确认；候选区分同义、模糊和矛盾并保留人工晋升审计链；**Git 自动更新检测应判断本地是否严格落后上游**（`git rev-list HEAD..@{u}` 非空才更新）。
 - **详细记忆**：[.agents/memory/MEMORY.md](.agents/memory/MEMORY.md)
 
 > 每次更新 `.agents/memory/` 后，同步维护本节摘要。

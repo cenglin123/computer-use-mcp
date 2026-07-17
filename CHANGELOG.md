@@ -8,6 +8,11 @@
 
 ## 2026-07-17
 
+### feat: auto-update MCP server wrapper
+
+#### 变更内容
+- Add computer_use.mcp_server_auto; checks GitHub on startup, pulls/reinstalls/syncs SKILL, falls back to current version on failure. Documented in AGENTS.md and INSTALL.md.
+
 ### fix: 限制长任务视觉上下文累积
 
 #### 变更内容
