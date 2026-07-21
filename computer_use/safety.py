@@ -79,7 +79,7 @@ _BUILTIN_COMMANDS: list[str] = []
 def _allowed_commands() -> list[str]:
     """Return configured allowed commands including built-in defaults."""
     config = load_config()
-    commands = list(config.get("safety", {}).get("allowed_commands", []))
+    commands = list(config.get("safety", {}).get("allowed_commands", []) or [])
     use_defaults = config.get("safety", {}).get("use_builtin_defaults", True)
     if use_defaults:
         commands = _BUILTIN_COMMANDS + commands

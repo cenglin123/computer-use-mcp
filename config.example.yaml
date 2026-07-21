@@ -41,7 +41,7 @@ safety:
   # List of allowed command names or absolute paths for the launch_app tool.
   # Built-in defaults (see use_builtin_defaults above) are always allowed
   # unless use_builtin_defaults is false. Add custom paths below:
-  allowed_commands:
+  allowed_commands: []
     # Examples:
     # - C:/Program Files (x86)/HiBit Uninstaller/HiBitUninstaller.exe
 
