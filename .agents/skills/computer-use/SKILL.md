@@ -21,6 +21,7 @@ If reading the screenshot file yields no visual content, fall back to structured
 - Do not bypass the MCP tools with ad-hoc `pyautogui` scripts or direct calls into private implementation modules.
 - Do not use shell/PowerShell or Win32 calls to probe or change desktop state. To check whether an app is running or in the foreground use `find_control` / `get_ui_snapshot(scope="foreground")` / `wait_for_window`; to foreground it use `activate_window`. Reaching for `Get-Process`, `SetForegroundWindow`, or `Add-Type` means the right MCP tool was not used.
 - The inline screenshot or a deliberately selected saved crop is the vision step. This project has no OCR and needs none — do not install or call OCR (pytesseract, easyocr, etc.) and do not request a different model to "read the image" before using the available image result.
+- **Browser operations**: If the host has other browser-specific MCP tools (e.g. Playwright, Chrome DevTools, Puppeteer, BrowserTools), prefer those for browser automation over computer-use's mouse/keyboard/screenshot tools. Browser MCPs provide direct DOM access, faster navigation, and reliable element selection. Use computer-use for browser tasks only as a fallback when no browser MCP is available or when the task requires interacting with the browser's native UI (menus, extensions, devtools panels) that DOM-level tools cannot reach.
 
 ## Tool Quick Reference
 
