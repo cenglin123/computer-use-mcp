@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
 import logging
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 import computer_use.mcp_server_auto as auto
 
@@ -16,60 +19,165 @@ def _make_repo_root(tmp_path: Path):
     return tmp_path
 
 
-def test_should_update_false_when_no_git_repo(tmp_path):
+def test_attempt_update_once_returns_not_a_git_repo(tmp_path):
     with patch("computer_use.mcp_server_auto._repo_root", return_value=tmp_path):
-        assert auto._should_update() is False
+        assert auto._attempt_update_once() == "not-a-git-repo"
 
 
-def test_should_update_false_when_already_up_to_date(tmp_path):
+def test_attempt_update_once_returns_up_to_date(tmp_path):
     repo = _make_repo_root(tmp_path)
     with patch("computer_use.mcp_server_auto._repo_root", return_value=repo):
         with patch("subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
-            with patch("computer_use.mcp_server_auto._commits_behind", return_value=[]) as mock_behind:
-                assert auto._should_update() is False
+            with patch("computer_use.mcp_server_auto._commits_behind", return_value=[]):
+                assert auto._attempt_update_once() == "up-to-date"
 
 
-def test_should_update_true_when_behind(tmp_path):
+def test_attempt_update_once_updates_when_behind(tmp_path):
     repo = _make_repo_root(tmp_path)
     with patch("computer_use.mcp_server_auto._repo_root", return_value=repo):
         with patch("subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
             with patch("computer_use.mcp_server_auto._commits_behind", return_value=["def"]):
-                assert auto._should_update() is True
+                with patch("computer_use.mcp_server_auto._update_repo") as mock_update:
+                    assert auto._attempt_update_once() == "updated"
+                    mock_update.assert_called_once()
 
 
-def test_should_update_false_when_ahead(tmp_path):
-    repo = _make_repo_root(tmp_path)
-    with patch("computer_use.mcp_server_auto._repo_root", return_value=repo):
-        with patch("subprocess.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
-            with patch("computer_use.mcp_server_auto._commits_behind", return_value=[]) as mock_behind:
-                assert auto._should_update() is False
-
-
-def test_should_update_false_when_fetch_fails(tmp_path):
+def test_attempt_update_once_raises_when_fetch_fails(tmp_path):
     repo = _make_repo_root(tmp_path)
     with patch("computer_use.mcp_server_auto._repo_root", return_value=repo):
         with patch("subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="network failed")
-            assert auto._should_update() is False
+            with pytest.raises(RuntimeError, match="git fetch failed"):
+                auto._attempt_update_once()
 
 
-def test_should_update_false_when_no_upstream_tracking(tmp_path):
+def test_attempt_update_once_raises_when_no_upstream_tracking(tmp_path):
     repo = _make_repo_root(tmp_path)
     with patch("computer_use.mcp_server_auto._repo_root", return_value=repo):
         with patch("subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
             with patch("computer_use.mcp_server_auto._commits_behind", side_effect=RuntimeError("no upstream")):
-                assert auto._should_update() is False
+                with pytest.raises(RuntimeError, match="no upstream"):
+                    auto._attempt_update_once()
 
 
-def test_main_starts_server_even_on_update_failure():
-    with patch("computer_use.mcp_server_auto._should_update", side_effect=RuntimeError("git broken")):
-        with patch("computer_use.mcp_server_auto._start_server") as mock_start:
-            auto.main()
-            mock_start.assert_called_once()
+def test_update_with_retries_succeeds_after_failures(tmp_path):
+    status_file = tmp_path / "auto_update.json"
+    with patch("computer_use.mcp_server_auto._status_path", return_value=status_file):
+        with patch(
+            "computer_use.mcp_server_auto._attempt_update_once",
+            side_effect=[RuntimeError("boom"), RuntimeError("boom"), "updated"],
+        ) as mock_attempt:
+            with patch("computer_use.mcp_server_auto.time.sleep") as mock_sleep:
+                auto._update_with_retries()
+    assert mock_attempt.call_count == 3
+    assert mock_sleep.call_count == 2
+    payload = json.loads(status_file.read_text(encoding="utf-8"))
+    assert payload["result"] == "updated"
+    assert payload["attempts"] == 3
+    assert "timestamp" in payload
+
+
+def test_update_with_retries_gives_up_after_max_attempts(tmp_path):
+    status_file = tmp_path / "auto_update.json"
+    with patch("computer_use.mcp_server_auto._status_path", return_value=status_file):
+        with patch(
+            "computer_use.mcp_server_auto._attempt_update_once",
+            side_effect=RuntimeError("boom"),
+        ) as mock_attempt:
+            with patch("computer_use.mcp_server_auto.time.sleep") as mock_sleep:
+                auto._update_with_retries()
+    assert mock_attempt.call_count == auto.MAX_UPDATE_ATTEMPTS
+    assert mock_sleep.call_count == auto.MAX_UPDATE_ATTEMPTS - 1
+    payload = json.loads(status_file.read_text(encoding="utf-8"))
+    assert payload["result"] == "failed"
+    assert payload["attempts"] == auto.MAX_UPDATE_ATTEMPTS
+    assert "boom" in payload["error"]
+
+
+def test_update_with_retries_uses_exponential_backoff(tmp_path):
+    with patch("computer_use.mcp_server_auto._status_path", return_value=tmp_path / "s.json"):
+        with patch(
+            "computer_use.mcp_server_auto._attempt_update_once",
+            side_effect=RuntimeError("boom"),
+        ):
+            with patch("computer_use.mcp_server_auto.time.sleep") as mock_sleep:
+                auto._update_with_retries()
+    delays = [call.args[0] for call in mock_sleep.call_args_list]
+    assert delays == [1.0, 2.0, 4.0, 8.0]
+
+
+def test_update_with_retries_no_sleep_on_success(tmp_path):
+    status_file = tmp_path / "auto_update.json"
+    with patch("computer_use.mcp_server_auto._status_path", return_value=status_file):
+        with patch(
+            "computer_use.mcp_server_auto._attempt_update_once", return_value="up-to-date"
+        ) as mock_attempt:
+            with patch("computer_use.mcp_server_auto.time.sleep") as mock_sleep:
+                auto._update_with_retries()
+    mock_attempt.assert_called_once()
+    mock_sleep.assert_not_called()
+    payload = json.loads(status_file.read_text(encoding="utf-8"))
+    assert payload["result"] == "up-to-date"
+    assert payload["attempts"] == 1
+
+
+def test_write_status_never_raises(tmp_path):
+    bad_path = tmp_path / "nonexistent_dir" / "file.json"
+    with patch("computer_use.mcp_server_auto._status_path", return_value=bad_path):
+        with patch("pathlib.Path.write_text", side_effect=OSError("disk full")):
+            auto._write_status("failed", error="x")  # must not raise
+
+
+def test_read_update_status_unknown_when_missing(tmp_path):
+    with patch("computer_use.mcp_server_auto._status_path", return_value=tmp_path / "none.json"):
+        payload = auto.read_update_status()
+    assert payload["result"] == "unknown"
+    assert "status_path" in payload
+
+
+def test_read_update_status_returns_recorded_payload(tmp_path):
+    status_file = tmp_path / "auto_update.json"
+    status_file.write_text(
+        json.dumps({"result": "updated", "attempts": 2, "timestamp": "2026-07-23T00:00:00+00:00"}),
+        encoding="utf-8",
+    )
+    with patch("computer_use.mcp_server_auto._status_path", return_value=status_file):
+        payload = auto.read_update_status()
+    assert payload["result"] == "updated"
+    assert payload["attempts"] == 2
+    assert payload["status_path"] == str(status_file)
+
+
+def test_read_update_status_unreadable_on_corrupt_json(tmp_path):
+    status_file = tmp_path / "auto_update.json"
+    status_file.write_text("{not json", encoding="utf-8")
+    with patch("computer_use.mcp_server_auto._status_path", return_value=status_file):
+        payload = auto.read_update_status()
+    assert payload["result"] == "unreadable"
+    assert "error" in payload
+
+
+def test_read_update_status_unreadable_on_non_object_json(tmp_path):
+    status_file = tmp_path / "auto_update.json"
+    status_file.write_text("[1, 2]", encoding="utf-8")
+    with patch("computer_use.mcp_server_auto._status_path", return_value=status_file):
+        payload = auto.read_update_status()
+    assert payload["result"] == "unreadable"
+
+
+def test_main_starts_server_even_on_update_failure(tmp_path):
+    with patch("computer_use.mcp_server_auto._status_path", return_value=tmp_path / "s.json"):
+        with patch(
+            "computer_use.mcp_server_auto._attempt_update_once",
+            side_effect=RuntimeError("git broken"),
+        ):
+            with patch("computer_use.mcp_server_auto.time.sleep"):
+                with patch("computer_use.mcp_server_auto._start_server") as mock_start:
+                    auto.main()
+                    mock_start.assert_called_once()
 
 
 def test_update_repo_runs_sync_when_script_exists(tmp_path):

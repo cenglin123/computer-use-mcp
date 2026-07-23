@@ -89,8 +89,9 @@ from computer_use.tools.schemas import (
 
 def _setup_logging(log_dir: Path | None = None) -> None:
     if log_dir is None:
-        log_dir = load_config().get("log_dir", Path.home() / ".computer-use" / "logs")
-    log_dir = Path(log_dir)
+        log_dir = Path(load_config().get("log_dir", Path.home() / ".computer-use" / "logs"))
+    else:
+        log_dir = Path(log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / "computer-use.log"
     logging.basicConfig(
@@ -425,6 +426,7 @@ def _call_tool(
         if error is not None and not isinstance(error, (SafetyError, ValueError)):
             raise error
 
+    assert payload is not None  # non-payload errors are re-raised in the finally block
     try:
         data = json.loads(payload)
     except json.JSONDecodeError:
@@ -1001,6 +1003,10 @@ def _dispatch_tool(
         )
         return json.dumps(result)
 
+    if name == "get_auto_update_status":
+        from computer_use import mcp_server_auto
+        return json.dumps(mcp_server_auto.read_update_status())
+
     if name in {
         "start_task",
         "finish_task",
@@ -1287,7 +1293,7 @@ def _dispatch_pointer_tool(
             )
             if name == "click":
                 if is_double:
-                    double_click(x, y, duration, button=button)
+                    double_click(x, y, duration, button=button or "left")
                 elif button and button != "left":
                     click(x, y, duration, button=button)
                 else:
@@ -1881,7 +1887,7 @@ async def serve() -> None:
 
                 evaluator = evaluator_from_environment()
                 if evaluator is None:
-                    logger.warning(
+                    logging.warning(
                         "memory.llm_evaluate is enabled but LLM_API_BASE is not configured"
                     )
             memory_stop = asyncio.Event()
@@ -1890,7 +1896,7 @@ async def serve() -> None:
                 name="computer-use-memory-curation",
             )
     except Exception:
-        logger.exception("Failed to initialize memory subsystem")
+        logging.exception("Failed to initialize memory subsystem")
 
     try:
         async with stdio_server() as (read_stream, write_stream):

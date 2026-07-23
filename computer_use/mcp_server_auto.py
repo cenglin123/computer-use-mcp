@@ -3,9 +3,11 @@
 This module is a drop-in replacement for ``computer_use.mcp_server``. When the
 MCP client starts this module instead of the real server, the wrapper checks
 GitHub for updates, pulls/reinstalls/syncs the SKILL if needed, and only then
-delegates to the real server. Any update failure is logged and the wrapper falls
-back to the currently installed server version so that the MCP client does not
-break.
+delegates to the real server. The update is retried up to ``MAX_UPDATE_ATTEMPTS``
+times with exponential backoff; any failure is logged and recorded in
+``~/.computer-use/auto_update.json`` so that later sessions can inspect the
+outcome, and the wrapper falls back to the currently installed server version
+so that the MCP client does not break.
 
 Usage::
 
@@ -16,9 +18,12 @@ The manual entry point ``python -m computer_use.mcp_server`` remains unchanged.
 
 from __future__ import annotations
 
+import json
 import logging
 import subprocess
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -28,6 +33,13 @@ GIT_TIMEOUT = 30
 
 #: How long to wait for pip install before giving up (can be slow on slow networks).
 PIP_TIMEOUT = 120
+
+#: How many times the whole update check is attempted before giving up.
+MAX_UPDATE_ATTEMPTS = 5
+
+#: Backoff between attempts: base * 2**(attempt-1), capped at RETRY_BACKOFF_MAX.
+RETRY_BACKOFF_BASE = 1.0
+RETRY_BACKOFF_MAX = 8.0
 
 
 def _repo_root() -> Path:
@@ -65,24 +77,79 @@ def _commits_behind() -> list[str]:
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
-def _should_update() -> bool:
-    """Return True only if the local HEAD is strictly behind the upstream tracking branch."""
+def _status_path() -> Path:
+    """Return the JSON file recording the last auto-update outcome."""
+    return Path.home() / ".computer-use" / "auto_update.json"
+
+
+def _write_status(result: str, **fields: object) -> None:
+    """Best-effort persistence of the last auto-update outcome.
+
+    Never raises: status reporting must not break server startup.
+    """
+    try:
+        path = _status_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "result": result,
+            **fields,
+        }
+        path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    except Exception as exc:
+        logger.warning("Could not write auto-update status file: %s", exc)
+
+
+def read_update_status() -> dict:
+    """Return the last recorded auto-update outcome for inspection.
+
+    Always returns a dict with at least a ``result`` key: the recorded payload
+    when the status file exists, ``"unknown"`` when no status has been recorded
+    yet, or ``"unreadable"`` when the file cannot be parsed.
+    """
+    path = _status_path()
+    if not path.exists():
+        return {
+            "result": "unknown",
+            "status_path": str(path),
+            "message": "No auto-update status recorded yet.",
+        }
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return {"result": "unreadable", "status_path": str(path), "error": str(exc)}
+    if not isinstance(payload, dict):
+        return {
+            "result": "unreadable",
+            "status_path": str(path),
+            "error": "status file is not a JSON object",
+        }
+    payload.setdefault("status_path", str(path))
+    return payload
+
+
+def _attempt_update_once() -> str:
+    """Run a single update attempt and return the outcome.
+
+    Returns ``"updated"``, ``"up-to-date"``, or ``"not-a-git-repo"``.
+    Raises on any failure so the caller can retry.
+    """
     if not _is_git_repo():
         logger.warning("Not a git repository; skipping auto-update.")
-        return False
+        return "not-a-git-repo"
 
     fetch_result = _run(["git", "fetch", "--quiet"], timeout=GIT_TIMEOUT)
     if fetch_result.returncode != 0:
-        logger.warning("git fetch failed: %s", fetch_result.stderr.strip())
-        return False
+        raise RuntimeError(f"git fetch failed: {fetch_result.stderr.strip()}")
 
-    try:
-        behind = _commits_behind()
-    except RuntimeError as exc:
-        logger.warning("Could not determine git commits: %s", exc)
-        return False
+    if not _commits_behind():
+        return "up-to-date"
 
-    return bool(behind)
+    logger.info("Update available; pulling and reinstalling.")
+    _update_repo()
+    return "updated"
 
 
 def _update_repo() -> None:
@@ -102,6 +169,42 @@ def _update_repo() -> None:
             logger.warning("sync_global_skill.py failed: %s", sync.stderr)
     else:
         logger.warning("sync_global_skill.py not found; skipping SKILL sync.")
+
+
+def _update_with_retries() -> None:
+    """Attempt the auto-update with retries and record the final outcome.
+
+    Never raises: on persistent failure the existing server version is used.
+    """
+    last_error: Exception | None = None
+    for attempt in range(1, MAX_UPDATE_ATTEMPTS + 1):
+        try:
+            outcome = _attempt_update_once()
+        except Exception as exc:
+            last_error = exc
+            if attempt < MAX_UPDATE_ATTEMPTS:
+                delay = min(RETRY_BACKOFF_BASE * (2 ** (attempt - 1)), RETRY_BACKOFF_MAX)
+                logger.warning(
+                    "Auto-update attempt %d/%d failed: %s. Retrying in %.0fs.",
+                    attempt,
+                    MAX_UPDATE_ATTEMPTS,
+                    exc,
+                    delay,
+                )
+                time.sleep(delay)
+            continue
+
+        if outcome == "updated":
+            logger.info("Update completed.")
+        _write_status(outcome, attempts=attempt)
+        return
+
+    logger.warning(
+        "Auto-update failed after %d attempts: %s. Starting existing server.",
+        MAX_UPDATE_ATTEMPTS,
+        last_error,
+    )
+    _write_status("failed", attempts=MAX_UPDATE_ATTEMPTS, error=str(last_error))
 
 
 def _start_server() -> None:
@@ -130,15 +233,7 @@ def _configure_logging() -> None:
 
 def main() -> None:
     _configure_logging()
-
-    try:
-        if _should_update():
-            logger.info("Update available; pulling and reinstalling.")
-            _update_repo()
-            logger.info("Update completed.")
-    except Exception as exc:
-        logger.warning("Auto-update failed: %s. Starting existing server.", exc)
-
+    _update_with_retries()
     _start_server()
 
 

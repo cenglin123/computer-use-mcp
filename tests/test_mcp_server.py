@@ -10,9 +10,20 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from mcp.types import ImageContent, TextContent
 
 from computer_use.mcp_server import TOOLS, _call_tool
 from computer_use.tools import schemas as schemas_module
+
+
+def _text_of(item: TextContent | ImageContent) -> str:
+    assert isinstance(item, TextContent)
+    return item.text
+
+
+def _image_of(item: TextContent | ImageContent) -> ImageContent:
+    assert isinstance(item, ImageContent)
+    return item
 
 
 @pytest.fixture(autouse=True)
@@ -65,6 +76,7 @@ def test_tools_listed() -> None:
         "list_tasks",
         "review_task_session",
         "save_review",
+        "get_auto_update_status",
         "add_command_whitelist",
         "add_window_exception",
         "batch",
@@ -75,6 +87,28 @@ def test_save_review_excluded_from_task_context() -> None:
     # save_review is a meta/reporting tool: exempt from the missing_task_id guard
     # and never auto-injected with task_id (like review_task / task management).
     assert "save_review" in schemas_module._TASK_CONTEXT_EXCLUDED_TOOLS
+
+
+def test_get_auto_update_status_excluded_from_task_context() -> None:
+    # get_auto_update_status is a meta/diagnostic tool: exempt from the
+    # missing_task_id guard and never auto-injected with task_id.
+    assert "get_auto_update_status" in schemas_module._TASK_CONTEXT_EXCLUDED_TOOLS
+
+
+def test_get_auto_update_status_dispatch(monkeypatch, tmp_path) -> None:
+    import computer_use.mcp_server_auto as auto
+
+    status_file = tmp_path / "auto_update.json"
+    status_file.write_text(
+        json.dumps({"result": "failed", "attempts": 5, "error": "boom"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(auto, "_status_path", lambda: status_file)
+
+    data = json.loads(_call_tool("get_auto_update_status", {}))
+    assert data["result"] == "failed"
+    assert data["attempts"] == 5
+    assert data["status_path"] == str(status_file)
 
 
 def test_save_review_routes_via_handler_preserving_task_id(monkeypatch, tmp_path) -> None:
@@ -201,7 +235,7 @@ def test_screenshot_inline_budget_degrades_fourth_image(tmp_path, monkeypatch) -
     ]
 
     assert [len(result) for result in results] == [2, 2, 2, 1]
-    fourth = json.loads(results[3][0].text)
+    fourth = json.loads(_text_of(results[3][0]))
     assert fourth["inline_image"] is False
     assert fourth["inline_image_skipped"] == "context_budget_exhausted"
     assert fourth["visual_context"] == {
@@ -246,7 +280,7 @@ def test_screenshot_inline_missing_file_degrades(tmp_path) -> None:
         server._screenshot_result_content(_png_result(tmp_path / "missing.png"))
     )
     assert len(content) == 1
-    assert json.loads(content[0].text)["inline_image"] is False
+    assert json.loads(_text_of(content[0]))["inline_image"] is False
 
 
 def test_screenshot_inline_error_result_passthrough() -> None:
@@ -256,7 +290,7 @@ def test_screenshot_inline_error_result_passthrough() -> None:
     err = json.dumps({"error": "Failed to save screenshot: boom"})
     content = asyncio.run(server._screenshot_result_content(err))
     assert len(content) == 1
-    assert content[0].text == err
+    assert _text_of(content[0]) == err
 
 
 def test_screenshot_inline_too_large_skips(tmp_path, monkeypatch) -> None:
@@ -284,11 +318,11 @@ def test_screenshot_inline_too_large_skips(tmp_path, monkeypatch) -> None:
             )
         )
         assert len(content) == 1
-        assert json.loads(content[0].text)["inline_image_skipped"] == "payload_too_large"
+        assert json.loads(_text_of(content[0]))["inline_image_skipped"] == "payload_too_large"
         assert task_session.visual_context_state(task_id)["used"] == 0
     finally:
         server.MAX_INLINE_IMAGE_BASE64_BYTES = orig_limit
-    assert json.loads(content[0].text)["inline_image_skipped"] == "payload_too_large"
+    assert json.loads(_text_of(content[0]))["inline_image_skipped"] == "payload_too_large"
 
 
 def test_screenshot_inline_unparseable_passthrough() -> None:
@@ -297,7 +331,7 @@ def test_screenshot_inline_unparseable_passthrough() -> None:
 
     content = asyncio.run(server._screenshot_result_content("not json at all"))
     assert len(content) == 1
-    assert content[0].text == "not json at all"
+    assert _text_of(content[0]) == "not json at all"
 
 
 def test_screenshot_inline_uses_jpeg_compression(tmp_path, monkeypatch):
@@ -331,12 +365,12 @@ def test_screenshot_inline_uses_jpeg_compression(tmp_path, monkeypatch):
     content = asyncio.run(server._screenshot_result_content(json.dumps(result)))
 
     assert len(content) == 2
-    text_data = json.loads(content[0].text)
+    text_data = json.loads(_text_of(content[0]))
     assert text_data["inline_image"] is True
     assert text_data["inline_mime_type"] == "image/jpeg"
-    assert content[1].mimeType == "image/jpeg"
+    assert _image_of(content[1]).mimeType == "image/jpeg"
     # Verify dimensions are resized (1920 → 800, 1080 → 450)
-    raw = base64.b64decode(content[1].data)
+    raw = base64.b64decode(_image_of(content[1]).data)
     decoded = Image.open(io.BytesIO(raw))
     assert decoded.width == 800
     assert decoded.height == 450
@@ -345,7 +379,7 @@ def test_screenshot_inline_uses_jpeg_compression(tmp_path, monkeypatch):
 def test_include_image_not_forwarded_to_dispatch(monkeypatch) -> None:
     import computer_use.mcp_server as server
 
-    captured: dict[str, object] = {}
+    captured: dict[str, dict[str, object]] = {}
 
     def fake_dispatch(name, args, cs, **kwargs):
         captured["args"] = dict(args)
@@ -596,7 +630,7 @@ def test_task_management_handler_does_not_create_execution_trace(tmp_path, monke
 
 
 def test_executable_tool_schemas_include_optional_task_id():
-    no_task_id_tools = {"start_task", "list_tasks", "review_task"}
+    no_task_id_tools = {"start_task", "list_tasks", "review_task", "get_auto_update_status"}
     task_management_tools = {"finish_task", "get_task", "review_task_session"}
 
     for tool in TOOLS:
@@ -2942,12 +2976,17 @@ def test_fail_safe_returns_structured_error_and_trace(
 def test_distribution_critical_tool_descriptions_include_usage_guidance() -> None:
     by_name = {tool.name: tool for tool in TOOLS}
 
-    assert "saved_path" in by_name["screenshot"].description.lower()
-    assert "read the returned" in by_name["screenshot"].description.lower()
-    assert "real" in by_name["click"].description.lower()
-    assert "observe" in by_name["batch"].description.lower()
-    assert "task_id" in by_name["start_task"].description
-    assert "source of truth" in by_name["review_task_session"].description.lower()
+    def desc(name: str) -> str:
+        description = by_name[name].description
+        assert description is not None, f"{name} has no description"
+        return description.lower()
+
+    assert "saved_path" in desc("screenshot")
+    assert "read the returned" in desc("screenshot")
+    assert "real" in desc("click")
+    assert "observe" in desc("batch")
+    assert "task_id" in desc("start_task")
+    assert "source of truth" in desc("review_task_session")
 
 
 def test_invalid_tool_error_includes_next_action() -> None:
@@ -3106,6 +3145,7 @@ def test_crop_screenshot_emits_annotated_source(monkeypatch, tmp_path) -> None:
     # Annotated has red pixels
     annotated_img = Image.open(annotated_path)
     px = annotated_img.getpixel((60, 61))
+    assert isinstance(px, tuple)
     assert px[0] > 200 and px[1] < 50, f"expected red bracket pixel, got {px}"
 
 

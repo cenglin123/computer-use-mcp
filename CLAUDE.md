@@ -23,7 +23,7 @@
 项目提供两种更新方式，agent 接手时无需反复询问用户：
 
 - **手动更新**：使用 `python -m computer_use.mcp_server`，由用户/Agent 在需要时执行 `git pull` + `pip install -e .` + 重载 MCP 客户端。适合想完全控制更新时机或网络不稳定的场景。
-- **自动更新**：使用 `python -m computer_use.mcp_server_auto`，每次启动时检查上游是否有新 commit，有新提交则自动拉取、重装并同步 SKILL；任何更新失败都会回退到当前已安装的 server 版本。类似 `chrome-devtools-mcp` 的 `npx -y ...@latest` 模式。
+- **自动更新**：使用 `python -m computer_use.mcp_server_auto`，每次启动时检查上游是否有新 commit，有新提交则自动拉取、重装并同步 SKILL；失败时按指数退避最多重试 5 次，仍失败则回退到当前已安装的 server 版本。每次结果（成功/失败/跳过、尝试次数、错误信息）写入 `~/.computer-use/auto_update.json`，可用 MCP 工具 `get_auto_update_status` 或直接读该文件确认上次更新状态。类似 `chrome-devtools-mcp` 的 `npx -y ...@latest` 模式。
 
 OpenCode 配置示例（自动更新）：
 

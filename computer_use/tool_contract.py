@@ -53,6 +53,7 @@ _ORCHESTRATION_TOOL_NAMES = frozenset(
         "list_tasks",
         "review_task_session",
         "save_review",
+        "get_auto_update_status",
     }
 )
 _DIAGNOSTIC_TOOL_NAMES = frozenset({"retry_step", "review_task"})

@@ -6,6 +6,21 @@
 - 当前工作状态写在 docs/CURRENT.md；CHANGELOG 只记录历史变更。
 -->
 
+## 2026-07-23
+
+### feat: auto-update retry and failure status
+
+#### 变更内容
+- mcp_server_auto now retries the whole update check up to 5 times with exponential backoff (1s..8s) and records each outcome (result, attempts, error, timestamp) to ~/.computer-use/auto_update.json for later inspection. Fetch failures now trigger retries instead of being silently treated as up-to-date. Docs updated in AGENTS.md and INSTALL.md.
+
+### feat: get_auto_update_status MCP tool
+
+#### 变更内容
+- New meta tool get_auto_update_status reads the last auto-update outcome recorded by mcp_server_auto (~/.computer-use/auto_update.json): result/attempts/error/timestamp; returns unknown when no status recorded. Excluded from task_id guard and nested batch/task-plan steps. Also fixed latent NameError (undefined logger) in mcp_server memory-init path and cleared all pyright errors in mcp_server.py and test_mcp_server.py.
+
+
+---
+
 ## 2026-07-17
 
 ### feat: auto-update MCP server wrapper

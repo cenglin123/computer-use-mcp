@@ -227,9 +227,12 @@ MCP client config:
 ```
 
 This entry point checks GitHub on every server start, pulls the latest code,
-reinstalls the package, syncs the global SKILL, and falls back to the current
-installed version if any step fails. The manual `mcp_server` entry point remains
-unchanged for users who prefer to control updates themselves.
+reinstalls the package, and syncs the global SKILL. Failures are retried up to
+5 times with exponential backoff; if all attempts fail it falls back to the
+current installed version. The outcome of the last run (result, attempts,
+error) is recorded in `~/.computer-use/auto_update.json`. The manual
+`mcp_server` entry point remains unchanged for users who prefer to control
+updates themselves.
 
 ## Uninstall
 

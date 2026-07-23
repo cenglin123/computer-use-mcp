@@ -12,7 +12,7 @@ _MANIFEST_TOOL_NAMES = {"batch", "run_task_plan", "review_task"}
 _TASK_MANAGEMENT_TOOLS = frozenset(
     {"start_task", "finish_task", "get_task", "list_tasks", "review_task_session"}
 )
-_TASK_CONTEXT_EXCLUDED_TOOLS = _TASK_MANAGEMENT_TOOLS | {"review_task", "save_review"}
+_TASK_CONTEXT_EXCLUDED_TOOLS = _TASK_MANAGEMENT_TOOLS | {"review_task", "save_review", "get_auto_update_status"}
 
 
 
@@ -680,6 +680,18 @@ TOOLS: list[Tool] = [
             },
             "required": ["report_markdown"],
         },
+    ),
+    Tool(
+        name="get_auto_update_status",
+        description=(
+            "Read the last auto-update outcome recorded by the mcp_server_auto wrapper "
+            "(~/.computer-use/auto_update.json). Returns result (updated / up-to-date / "
+            "not-a-git-repo / failed / unknown / unreadable), attempts, error, and timestamp. "
+            "Use this to check whether the GitHub auto-update succeeded on the last server "
+            "start; only meaningful when the client is configured with the "
+            "computer_use.mcp_server_auto entry point."
+        ),
+        inputSchema={"type": "object", "properties": {}},
     ),
     Tool(
         name="add_command_whitelist",
