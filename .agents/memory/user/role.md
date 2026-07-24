@@ -2,7 +2,7 @@
 
 ## 基本信息
 
-- **称呼**：chenr（按系统用户名称呼，无更具体偏好）
+- **称呼**：cenglin123
 - **技术栈**：Python（pytest、MCP 服务器）、Windows 桌面自动化（pyautogui / uiautomation）、多 Agent 框架（Kimi Code、OpenCode、Claude Code、Gemini CLI）
 - **工作领域**：Windows GUI 自动化工具链与 AI Agent 协作基础设施
 
