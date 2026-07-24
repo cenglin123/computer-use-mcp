@@ -50,6 +50,25 @@ display:
   # 1 = primary monitor (default). 0 = entire virtual desktop, 2+ = secondary.
   default_monitor: 1
 
+# Input timing defaults. Lower values make input tools faster; if you see
+# dropped keystrokes/clicks or hover-activated menus misbehaving, raise the
+# values to fall back (pre-2026-07 defaults were move_duration 0.2 and
+# type_interval 0.01).
+input:
+  # Pause inserted by pyautogui after every input call. This is a process-wide
+  # global switch: raising it slows down ALL input tools, not just one.
+  # Range: 0-0.1. Default: 0.02
+  action_pause: 0.02
+
+  # Seconds spent moving the cursor before click/move/drag. A small positive
+  # value keeps hover-activated menus open; raise back to 0.2 if hover menus
+  # close prematurely or clicks get lost. Range: 0-1.0. Default: 0.1
+  move_duration: 0.1
+
+  # Interval between keystrokes when typing. Raise back to 0.01 if characters
+  # get dropped. Range: 0-0.1. Default: 0.005
+  type_interval: 0.005
+
 image:
   # Settings for inline images (returned when include_image=true).
   # The on-disk saved screenshot is always full-resolution PNG.

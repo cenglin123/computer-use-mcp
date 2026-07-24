@@ -94,47 +94,55 @@ def _traverse_controls(root: object, scope: str) -> tuple[list[dict[str, Any]], 
 
     while stack:
         control, parent_path, index = stack.pop()
-        bbox = _control_bbox(control)
-        if bbox is None:
-            continue
-        if bbox["right"] <= bbox["left"] or bbox["bottom"] <= bbox["top"]:
-            continue
+        try:
+            bbox = _control_bbox(control)
+            if bbox is None:
+                continue
+            if bbox["right"] <= bbox["left"] or bbox["bottom"] <= bbox["top"]:
+                continue
 
-        segment = _build_path_segment(control, index)
-        path = f"{parent_path.rstrip('/')}/{segment}" if parent_path != "/" else f"/{segment}"
-        handle = _control_handle(control)
-        center_x = (bbox["left"] + bbox["right"]) // 2
-        center_y = (bbox["top"] + bbox["bottom"]) // 2
+            segment = _build_path_segment(control, index)
+            path = f"{parent_path.rstrip('/')}/{segment}" if parent_path != "/" else f"/{segment}"
+            handle = _control_handle(control)
+            center_x = (bbox["left"] + bbox["right"]) // 2
+            center_y = (bbox["top"] + bbox["bottom"]) // 2
 
-        controls.append({
-            "uid": _build_uid(handle, path),
-            "name": getattr(control, "Name", "") or "",
-            "control_type": getattr(control, "ControlTypeName", "") or "",
-            "class_name": getattr(control, "ClassName", "") or "",
-            "bbox": bbox,
-            "center": {"x": center_x, "y": center_y},
-            "process_name": _get_process_name(control),
-            "enabled": _control_enabled(control),
-            "visible": _control_visible(control),
-            "path": path,
-        })
+            controls.append({
+                "uid": _build_uid(handle, path),
+                "name": getattr(control, "Name", "") or "",
+                "control_type": getattr(control, "ControlTypeName", "") or "",
+                "class_name": getattr(control, "ClassName", "") or "",
+                "bbox": bbox,
+                "center": {"x": center_x, "y": center_y},
+                "process_name": _get_process_name(control),
+                "enabled": _control_enabled(control),
+                "visible": _control_visible(control),
+                "path": path,
+            })
 
-        if len(controls) >= limit:
+            if len(controls) >= limit:
+                truncated = True
+                logger.warning("UI snapshot truncated at %d controls for scope=%s", limit, scope)
+                break
+
+            children: list[tuple[object, str, int]] = []
+            first_child = getattr(control, "GetFirstChildControl", lambda: None)()
+            if first_child is not None:
+                sibling = first_child
+                sibling_index = 0
+                while sibling is not None:
+                    children.append((sibling, path, sibling_index))
+                    sibling = getattr(sibling, "GetNextSiblingControl", lambda: None)()
+                    sibling_index += 1
+            # Pre-order: push in reverse so first child is popped first.
+            stack.extend(reversed(children))
+        except Exception as exc:
+            # A single element failing (COMError from a hung/dead app) must
+            # not abort the snapshot; skip it and mark the result truncated
+            # so callers know the tree is incomplete.
             truncated = True
-            logger.warning("UI snapshot truncated at %d controls for scope=%s", limit, scope)
-            break
-
-        children: list[object] = []
-        first_child = getattr(control, "GetFirstChildControl", lambda: None)()
-        if first_child is not None:
-            sibling = first_child
-            sibling_index = 0
-            while sibling is not None:
-                children.append((sibling, path, sibling_index))
-                sibling = getattr(sibling, "GetNextSiblingControl", lambda: None)()
-                sibling_index += 1
-        # Pre-order: push in reverse so first child is popped first.
-        stack.extend(reversed(children))
+            logger.debug("snapshot: skipping control after COM failure: %s", exc)
+            continue
 
     return controls, truncated
 

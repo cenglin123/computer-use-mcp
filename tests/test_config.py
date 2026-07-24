@@ -21,6 +21,9 @@ def test_load_config_defaults(tmp_path: Path) -> None:
     assert cfg["safety"]["sensitive_window_classes"] == []
     assert cfg["safety"]["screenshot_sensitive_window_check"] is True
     assert cfg["display"]["default_monitor"] == 1
+    assert cfg["input"]["action_pause"] == 0.02
+    assert cfg["input"]["move_duration"] == 0.1
+    assert cfg["input"]["type_interval"] == 0.005
     assert cfg["image"]["inline"]["max_images_per_task"] == 3
     assert cfg["memory"]["enabled"] is False
     assert cfg["memory"]["retrieval"] is False
@@ -142,3 +145,59 @@ def test_explicit_config_path_wins_over_environment(
     cfg = config.load_config(explicit_path)
 
     assert cfg["display"]["default_monitor"] == 1
+
+
+def test_load_config_input_override(tmp_path: Path) -> None:
+    config.reset_config_cache()
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        """
+input:
+  action_pause: 0.05
+  move_duration: 0.2
+  type_interval: 0.01
+""",
+        encoding="utf-8",
+    )
+
+    cfg = config.load_config(path)
+
+    assert cfg["input"]["action_pause"] == 0.05
+    assert cfg["input"]["move_duration"] == 0.2
+    assert cfg["input"]["type_interval"] == 0.01
+
+
+def test_load_config_input_values_are_clamped(tmp_path: Path) -> None:
+    config.reset_config_cache()
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        """
+input:
+  action_pause: 5
+  move_duration: -1
+  type_interval: 0.5
+""",
+        encoding="utf-8",
+    )
+
+    cfg = config.load_config(path)
+
+    assert cfg["input"]["action_pause"] == 0.1
+    assert cfg["input"]["move_duration"] == 0.0
+    assert cfg["input"]["type_interval"] == 0.1
+
+
+@pytest.mark.parametrize("value", ["fast", None, True, float("nan")])
+def test_load_config_input_invalid_value_falls_back(
+    tmp_path: Path, value: object
+) -> None:
+    config.reset_config_cache()
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        yaml.safe_dump({"input": {"move_duration": value}}),
+        encoding="utf-8",
+    )
+
+    cfg = config.load_config(path)
+
+    assert cfg["input"]["move_duration"] == 0.1

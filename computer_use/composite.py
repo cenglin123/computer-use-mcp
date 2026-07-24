@@ -39,7 +39,7 @@ def _validate_current_scroll_target() -> None:
 def _safe_click(
     x: int,
     y: int,
-    duration: float,
+    duration: float | None,
     button: str,
     control: dict[str, Any],
 ) -> dict[str, Any] | None:
@@ -192,14 +192,16 @@ def open_menu(
 
 def fill_form(
     fields: list[dict[str, Any]],
-    duration: float = 0.2,
-    type_interval: float = 0.01,
+    duration: float | None = None,
+    type_interval: float | None = None,
 ) -> dict[str, Any]:
     """Fill a form by locating each field by UIA name and typing its value.
 
     Each field dict has keys ``name`` (the UIA control name), ``value`` (text to
     type), and optionally ``match`` (default ``contains``). Dangerous text is
-    rejected by ``validate_text_input`` before typing.
+    rejected by ``validate_text_input`` before typing. ``duration`` and
+    ``type_interval`` default to the configurable ``core.DEFAULT_MOVE_DURATION``
+    / ``core.DEFAULT_TYPE_INTERVAL`` (resolved at call time).
     """
     if not fields:
         raise ValueError("fields must contain at least one entry")

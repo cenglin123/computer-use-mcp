@@ -225,7 +225,7 @@ def test_click_uses_default_duration(monkeypatch) -> None:
         core.pyautogui, "click", lambda x, y, duration, button: calls.append((x, y, duration, button))
     )
     core.click(100, 200)
-    assert calls == [(100, 200, 0.2, "left")]
+    assert calls == [(100, 200, 0.1, "left")]
 
 
 def test_click_uses_custom_duration_and_button(monkeypatch) -> None:
@@ -243,7 +243,7 @@ def test_move_to_uses_default_duration(monkeypatch) -> None:
     monkeypatch.setattr(core, "get_coordinate_system", _fake_coordinate_system)
     monkeypatch.setattr(core.pyautogui, "moveTo", lambda x, y, duration: calls.append((x, y, duration)))
     core.move_to(100, 200)
-    assert calls == [(100, 200, 0.2)]
+    assert calls == [(100, 200, 0.1)]
 
 
 def test_move_to_uses_custom_duration(monkeypatch) -> None:
@@ -290,6 +290,64 @@ def test_move_to_zero_duration_accepted(monkeypatch) -> None:
     monkeypatch.setattr(core.pyautogui, "moveTo", lambda x, y, duration: calls.append((x, y, duration)))
     core.move_to(100, 200, duration=0.0)
     assert calls == [(100, 200, 0.0)]
+
+
+def test_pyautogui_pause_matches_action_pause_default() -> None:
+    assert core.DEFAULT_ACTION_PAUSE == 0.02
+    assert core.pyautogui.PAUSE == core.DEFAULT_ACTION_PAUSE
+    assert core.pyautogui.FAILSAFE is True
+
+
+def test_type_text_uses_default_interval(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(core, "get_coordinate_system", _fake_coordinate_system)
+    monkeypatch.setattr(core.pyautogui, "position", lambda: (100, 200))
+    monkeypatch.setattr(
+        core.pyautogui, "typewrite", lambda text, interval: calls.append((text, interval))
+    )
+    core.type_text("abc")
+    assert calls == [("abc", core.DEFAULT_TYPE_INTERVAL)]
+
+
+def test_apply_input_settings_updates_defaults(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(core, "get_coordinate_system", _fake_coordinate_system)
+    monkeypatch.setattr(
+        core.pyautogui, "click", lambda x, y, duration, button: calls.append(duration)
+    )
+    original = (
+        core.DEFAULT_ACTION_PAUSE,
+        core.DEFAULT_MOVE_DURATION,
+        core.DEFAULT_TYPE_INTERVAL,
+    )
+    try:
+        core.apply_input_settings(action_pause=0.05, move_duration=0.3, type_interval=0.02)
+        assert core.pyautogui.PAUSE == 0.05
+        assert core.DEFAULT_MOVE_DURATION == 0.3
+        assert core.DEFAULT_TYPE_INTERVAL == 0.02
+        core.click(100, 200)
+        assert calls == [0.3]
+    finally:
+        core.apply_input_settings(*original)
+    assert core.pyautogui.PAUSE == original[0]
+
+
+def test_apply_input_settings_none_keeps_current_values() -> None:
+    original = (
+        core.DEFAULT_ACTION_PAUSE,
+        core.DEFAULT_MOVE_DURATION,
+        core.DEFAULT_TYPE_INTERVAL,
+    )
+    try:
+        core.apply_input_settings()
+        assert (
+            core.DEFAULT_ACTION_PAUSE,
+            core.DEFAULT_MOVE_DURATION,
+            core.DEFAULT_TYPE_INTERVAL,
+        ) == original
+        assert core.pyautogui.PAUSE == original[0]
+    finally:
+        core.apply_input_settings(*original)
 
 
 def test_mixed_dpi_fail_fast(monkeypatch) -> None:

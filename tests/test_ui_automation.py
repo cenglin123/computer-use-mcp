@@ -72,6 +72,28 @@ def _reset_uia_module():
     uia_mod.uia = original_uia
 
 
+@pytest.fixture(autouse=True)
+def _stub_win32_enum(monkeypatch):
+    """Keep tests hermetic: default to no Win32 windows (forces UIA fallback)."""
+    monkeypatch.setattr(uia_mod, "_enum_windows_win32", lambda: [])
+
+
+def _win32_window(
+    hwnd: int = 100,
+    title: str = "HiBit Uninstaller",
+    pid: int = 4321,
+    class_name: str = "HwndWrapper",
+    rect: tuple[int, int, int, int] = (10, 10, 310, 210),
+) -> uia_mod.Win32WindowInfo:
+    return uia_mod.Win32WindowInfo(
+        hwnd=hwnd, title=title, pid=pid, class_name=class_name, rect=rect
+    )
+
+
+#: Real EnumWindows implementation, captured before the autouse stub.
+_REAL_ENUM_WINDOWS = uia_mod._enum_windows_win32
+
+
 def _tree() -> _FakeControl:
     return _FakeControl(
         name="Desktop",
@@ -250,9 +272,7 @@ def test_find_control_sensitive_check_disabled(monkeypatch) -> None:
 
 
 def test_wait_for_window_found(monkeypatch) -> None:
-    root = _tree()
-    uia_mod.uia = MagicMock()
-    uia_mod.uia.GetRootControl.return_value = root
+    monkeypatch.setattr(uia_mod, "_enum_windows_win32", lambda: [_win32_window()])
 
     result = uia_mod.wait_for_window(name="HiBit")
     assert result["present"] is True
@@ -260,24 +280,36 @@ def test_wait_for_window_found(monkeypatch) -> None:
     assert result["rect"] == {"left": 10, "top": 10, "right": 310, "bottom": 210}
 
 
-def test_wait_for_window_not_exists(monkeypatch) -> None:
-    root = _tree()
-    uia_mod.uia = MagicMock()
-    uia_mod.uia.GetRootControl.return_value = root
-
+def test_wait_for_window_not_exists() -> None:
     result = uia_mod.wait_for_window(name="Missing", exists=False, timeout=0.1)
     assert result["present"] is False
     assert result["timeout"] is False
 
 
-def test_wait_for_window_timeout(monkeypatch) -> None:
-    root = _tree()
-    uia_mod.uia = MagicMock()
-    uia_mod.uia.GetRootControl.return_value = root
-
+def test_wait_for_window_timeout() -> None:
     result = uia_mod.wait_for_window(name="Missing", timeout=0.1)
     assert result["present"] is False
     assert result["timeout"] is True
+
+
+def test_wait_for_window_uia_fallback_when_win32_unavailable(monkeypatch) -> None:
+    root = _tree()
+    uia_mod.uia = MagicMock()
+    uia_mod.uia.GetRootControl.return_value = root
+    monkeypatch.setattr(uia_mod, "_enum_windows_win32", lambda: None)
+
+    result = uia_mod.wait_for_window(name="HiBit")
+    assert result["present"] is True
+    assert result["name"] == "HiBit Uninstaller"
+    assert result["rect"] == {"left": 10, "top": 10, "right": 310, "bottom": 210}
+
+
+def test_wait_for_window_unavailable_everywhere(monkeypatch) -> None:
+    uia_mod.uia = None
+    monkeypatch.setattr(uia_mod, "_enum_windows_win32", lambda: None)
+
+    result = uia_mod.wait_for_window(name="HiBit")
+    assert result == {"present": False, "timeout": True, "uia_available": False}
 
 
 def test_wait_for_control_found(monkeypatch) -> None:
@@ -363,57 +395,51 @@ def test_inspect_point_uia_unavailable() -> None:
     assert info.control_type is None
 
 
-def test_get_top_level_windows_in_rect_filters_visibility_and_intersection() -> None:
-    root = _FakeControl(
-        name="Desktop",
-        control_type_name="Pane",
-        children=[
-            _FakeControl(
-                name="Inside",
-                control_type_name="Window",
-                rect=_FakeRect(10, 10, 100, 100),
-            ),
-            _FakeControl(
-                name="Outside",
-                control_type_name="Window",
-                rect=_FakeRect(500, 500, 600, 600),
-            ),
-            _FakeControl(
-                name="Hidden",
-                control_type_name="Window",
-                rect=_FakeRect(20, 20, 80, 80),
-                visible=False,
-            ),
-            _FakeControl(
-                name="ChildPane",
-                control_type_name="Pane",
-                class_name="#32770",
-                rect=_FakeRect(20, 20, 80, 80),
-            ),
+def test_get_top_level_windows_in_rect_filters_intersection(monkeypatch) -> None:
+    monkeypatch.setattr(
+        uia_mod,
+        "_enum_windows_win32",
+        lambda: [
+            _win32_window(hwnd=1, title="Inside", rect=(10, 10, 100, 100)),
+            _win32_window(hwnd=2, title="Outside", rect=(500, 500, 600, 600)),
+            _win32_window(hwnd=3, title="", class_name="#32770", rect=(20, 20, 80, 80)),
         ],
     )
-    uia_mod.uia = MagicMock()
-    uia_mod.uia.GetRootControl.return_value = root
+    monkeypatch.setattr(uia_mod, "_get_process_name_by_pid", lambda _pid: "app.exe")
 
     windows = uia_mod.get_top_level_windows_in_rect((0, 0, 200, 200))
 
     assert windows is not None
-    assert [window.name for window in windows] == ["Inside"]
+    inside, untitled = windows
+    assert inside.name == "Inside"
+    assert inside.control_type == "Window"
+    assert inside.class_name == "HwndWrapper"
+    assert inside.process_name == "app.exe"
+    assert inside.rect == (10, 10, 100, 100)
+    assert inside.center == (55, 55)
+    # Untitled windows are still reported: sensitive-class checks need them.
+    assert untitled.name is None
+    assert untitled.class_name == "#32770"
 
 
-def test_get_top_level_windows_in_rect_returns_none_when_uia_unavailable() -> None:
-    uia_mod.uia = None
+def test_get_top_level_windows_in_rect_returns_none_when_win32_unavailable(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(uia_mod, "_enum_windows_win32", lambda: None)
 
     assert uia_mod.get_top_level_windows_in_rect((0, 0, 200, 200)) is None
 
 
-def test_get_top_level_windows_in_rect_returns_none_on_enumeration_error() -> None:
-    root = MagicMock()
-    root.GetFirstChildControl.side_effect = RuntimeError("uia failure")
-    uia_mod.uia = MagicMock()
-    uia_mod.uia.GetRootControl.return_value = root
+def test_enum_windows_win32_real_desktop_smoke(monkeypatch) -> None:
+    if uia_mod._user32 is None:
+        pytest.skip("Win32 unavailable on this platform")
+    monkeypatch.setattr(uia_mod, "_enum_windows_win32", _REAL_ENUM_WINDOWS)
 
-    assert uia_mod.get_top_level_windows_in_rect((0, 0, 200, 200)) is None
+    windows = uia_mod._enum_windows_win32()
+
+    assert windows is not None
+    assert len(windows) > 0
+    assert all(isinstance(window.hwnd, int) and window.hwnd for window in windows)
 
 
 def _window_tree(window_name: str = "Genshin Impact") -> tuple[_FakeControl, _FakeControl]:
@@ -535,3 +561,167 @@ def test_activate_window_unconfirmed(monkeypatch) -> None:
     assert result["activated"] is False
     assert result["reason"] == "activation_unconfirmed"
     window.SetActive.assert_called_once()
+
+
+def test_find_window_by_name_win32_bridge_hit(monkeypatch) -> None:
+    sentinel = object()
+    fake_uia = MagicMock()
+    fake_uia.ControlFromHandle.return_value = sentinel
+    uia_mod.uia = fake_uia
+    monkeypatch.setattr(
+        uia_mod, "_enum_windows_win32", lambda: [_win32_window(hwnd=777)]
+    )
+
+    assert uia_mod._find_window_by_name("HiBit") is sentinel
+    fake_uia.ControlFromHandle.assert_called_once_with(777)
+
+
+def test_find_window_by_name_win32_miss_falls_back_to_uia() -> None:
+    root = _tree()
+    uia_mod.uia = MagicMock()
+    uia_mod.uia.GetRootControl.return_value = root
+
+    window = uia_mod._find_window_by_name("HiBit")
+    assert window is not None
+    assert window.Name == "HiBit Uninstaller"
+
+
+def test_find_window_by_name_bridge_failure_falls_back_to_uia(monkeypatch) -> None:
+    root = _tree()
+    fake_uia = MagicMock()
+    fake_uia.ControlFromHandle.side_effect = RuntimeError("bridge failed")
+    fake_uia.GetRootControl.return_value = root
+    uia_mod.uia = fake_uia
+    monkeypatch.setattr(
+        uia_mod, "_enum_windows_win32", lambda: [_win32_window(hwnd=777)]
+    )
+
+    window = uia_mod._find_window_by_name("HiBit")
+    assert window is not None
+    assert window.Name == "HiBit Uninstaller"
+
+
+def test_find_control_scope_window_via_win32_bridge(monkeypatch) -> None:
+    window = _FakeControl(
+        name="HiBit Uninstaller",
+        control_type_name="Window",
+        class_name="HwndWrapper",
+        rect=_FakeRect(10, 10, 310, 210),
+        children=[
+            _FakeControl(
+                name="Registry Cleaner",
+                control_type_name="MenuItem",
+                rect=_FakeRect(20, 60, 140, 80),
+            ),
+        ],
+    )
+    fake_uia = MagicMock()
+    fake_uia.ControlFromHandle.return_value = window
+    uia_mod.uia = fake_uia
+    monkeypatch.setattr(
+        uia_mod, "_enum_windows_win32", lambda: [_win32_window(hwnd=777)]
+    )
+
+    result = uia_mod.find_control(
+        name="Registry Cleaner", scope="window", window_name="HiBit"
+    )
+    assert result["found"] is True
+    assert result["name"] == "Registry Cleaner"
+    fake_uia.ControlFromHandle.assert_called_once_with(777)
+
+
+def test_collect_descendants_skips_element_raising_com_error() -> None:
+    bad_child = _FakeControl(name="BadChild", control_type_name="Pane")
+    bad_child.GetFirstChildControl = MagicMock(
+        side_effect=RuntimeError("COMError: hung application")
+    )
+    bad_child._children = [
+        _FakeControl(name="Grandchild", control_type_name="Text")
+    ]
+    good_child = _FakeControl(name="GoodChild", control_type_name="Button")
+    root = _FakeControl(
+        name="Root",
+        control_type_name="Window",
+        children=[bad_child, good_child],
+    )
+
+    names = [control.Name for control in uia_mod._collect_descendants(root)]
+    assert "BadChild" in names
+    assert "GoodChild" in names
+    # The subtree below the failing element is skipped, not fatal.
+    assert "Grandchild" not in names
+
+
+def test_collect_descendants_skips_remaining_siblings_on_com_error() -> None:
+    first = _FakeControl(name="First", control_type_name="Button")
+    second = _FakeControl(name="Second", control_type_name="Button")
+    root = _FakeControl(
+        name="Root", control_type_name="Window", children=[first, second]
+    )
+    first.GetNextSiblingControl = MagicMock(
+        side_effect=RuntimeError("COMError: hung application")
+    )
+
+    names = [control.Name for control in uia_mod._collect_descendants(root)]
+    assert "First" in names
+    # The sibling walk aborts after the failure instead of killing the walk.
+    assert "Second" not in names
+
+
+@pytest.fixture
+def _clear_process_cache():
+    uia_mod._PROCESS_NAME_CACHE.clear()
+    yield
+    uia_mod._PROCESS_NAME_CACHE.clear()
+
+
+def test_process_name_cache_avoids_repeat_lookup(
+    monkeypatch, _clear_process_cache
+) -> None:
+    import psutil
+
+    calls: list[int] = []
+
+    class _FakeProc:
+        def __init__(self, pid: int) -> None:
+            calls.append(pid)
+
+        def name(self) -> str:
+            return "cached.exe"
+
+    monkeypatch.setattr(psutil, "Process", _FakeProc)
+
+    assert uia_mod._get_process_name_by_pid(9999) == "cached.exe"
+    assert uia_mod._get_process_name_by_pid(9999) == "cached.exe"
+    assert calls == [9999]
+
+
+def test_process_name_cache_concurrent_access(
+    monkeypatch, _clear_process_cache
+) -> None:
+    import threading
+
+    import psutil
+
+    class _FakeProc:
+        def __init__(self, pid: int) -> None:
+            pass
+
+        def name(self) -> str:
+            return "concurrent.exe"
+
+    monkeypatch.setattr(psutil, "Process", _FakeProc)
+
+    results: list[str | None] = []
+
+    def worker() -> None:
+        results.append(uia_mod._get_process_name_by_pid(8888))
+
+    threads = [threading.Thread(target=worker) for _ in range(16)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert results == ["concurrent.exe"] * 16
+    assert uia_mod._PROCESS_NAME_CACHE[8888] == "concurrent.exe"

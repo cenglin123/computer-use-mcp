@@ -6,8 +6,11 @@ coordinate-based operations.
 
 from __future__ import annotations
 
+import ctypes
 import logging
+import threading
 import time
+from ctypes import wintypes
 from typing import Any, NamedTuple
 
 from computer_use.core import get_coordinate_system
@@ -31,8 +34,114 @@ class ControlInfo(NamedTuple):
     center: tuple[int, int] | None
 
 
+class Win32WindowInfo(NamedTuple):
+    hwnd: int
+    title: str
+    pid: int
+    class_name: str
+    rect: tuple[int, int, int, int]
+
+
+try:
+    _user32 = ctypes.windll.user32
+    _WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+except Exception:  # pragma: no cover - non-Windows platforms
+    _user32 = None
+    _WNDENUMPROC = None
+
+
 def _uia_available() -> bool:
     return uia is not None
+
+
+def _enum_windows_win32() -> list[Win32WindowInfo] | None:
+    """Enumerate visible top-level windows via Win32 (fast, UIA-free).
+
+    Returns ``None`` when Win32 enumeration is unavailable or fails so
+    callers can fall back to the UIA-based path. Unlike a UIA desktop
+    traversal, ``EnumWindows`` cannot be stalled by a hung application.
+    """
+    if _user32 is None or _WNDENUMPROC is None:
+        return None
+
+    windows: list[Win32WindowInfo] = []
+
+    def _callback(hwnd: int, _lparam: int) -> bool:
+        try:
+            if not _user32.IsWindowVisible(hwnd):
+                return True
+            rect = wintypes.RECT()
+            if not _user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return True
+            title = ""
+            length = _user32.GetWindowTextLengthW(hwnd)
+            if length > 0:
+                buf = ctypes.create_unicode_buffer(length + 1)
+                _user32.GetWindowTextW(hwnd, buf, length + 1)
+                title = buf.value
+            pid = wintypes.DWORD()
+            _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            class_buf = ctypes.create_unicode_buffer(256)
+            _user32.GetClassNameW(hwnd, class_buf, len(class_buf))
+            windows.append(
+                Win32WindowInfo(
+                    hwnd=hwnd,
+                    title=title,
+                    pid=pid.value,
+                    class_name=class_buf.value,
+                    rect=(rect.left, rect.top, rect.right, rect.bottom),
+                )
+            )
+        except Exception:  # pragma: no cover - defensive: never abort enumeration
+            logger.debug("EnumWindows callback failed for hwnd=%s", hwnd)
+        return True
+
+    try:
+        if not _user32.EnumWindows(_WNDENUMPROC(_callback), 0):
+            logger.debug("EnumWindows returned failure")
+            return None
+    except Exception as exc:  # pragma: no cover
+        logger.debug("EnumWindows failed: %s", exc)
+        return None
+    return windows
+
+
+def _find_window_info_by_name(name: str) -> Win32WindowInfo | None:
+    """Return the first visible top-level window whose title contains ``name``."""
+    windows = _enum_windows_win32()
+    if not windows:
+        return None
+    needle = name.lower()
+    for window in windows:
+        if needle in window.title.lower():
+            return window
+    return None
+
+
+#: Process-wide pid -> process-name cache shared with ``snapshot``. Stale
+#: entries (pid reuse, process exit) are tolerated by design. Writes are
+#: serialized because asyncio.to_thread and background tasks hit this
+#: concurrently (see _get_process_name_by_pid).
+_PROCESS_NAME_CACHE: dict[int, str | None] = {}
+_PROCESS_NAME_LOCK = threading.Lock()
+_CACHE_MISS = object()
+
+
+def _get_process_name_by_pid(proc_id: int) -> str | None:
+    """Resolve ``proc_id`` to a process name, caching the result process-wide."""
+    cached = _PROCESS_NAME_CACHE.get(proc_id, _CACHE_MISS)
+    if cached is not _CACHE_MISS:
+        return cached  # type: ignore[return-value]
+    name: str | None = None
+    try:
+        import psutil
+
+        name = psutil.Process(proc_id).name()
+    except Exception:
+        name = None
+    with _PROCESS_NAME_LOCK:
+        _PROCESS_NAME_CACHE[proc_id] = name
+    return name
 
 
 def _get_foreground_control() -> object | None:
@@ -112,15 +221,25 @@ def _collect_descendants(control: object) -> list[object]:
         current = stack.pop()
         if current is not control:
             result.append(current)
-        child = getattr(current, "GetFirstChildControl", lambda: None)()
-        if child is not None:
-            siblings = []
-            sibling = child
-            while sibling is not None:
-                siblings.append(sibling)
+        try:
+            child = getattr(current, "GetFirstChildControl", lambda: None)()
+        except Exception as exc:
+            # A single hung/dead element (COMError) must not abort the walk;
+            # skip its subtree and keep collecting.
+            logger.debug("skipping element after COM failure: %s", exc)
+            continue
+        siblings = []
+        sibling = child
+        while sibling is not None:
+            siblings.append(sibling)
+            try:
                 sibling = getattr(sibling, "GetNextSiblingControl", lambda: None)()
-            # Pre-order: push siblings in reverse so the first child is popped first.
-            stack.extend(reversed(siblings))
+            except Exception as exc:
+                # Keep the siblings collected so far; drop only the rest.
+                logger.debug("skipping remaining siblings after COM failure: %s", exc)
+                sibling = None
+        # Pre-order: push siblings in reverse so the first child is popped first.
+        stack.extend(reversed(siblings))
     return result
 
 
@@ -185,41 +304,42 @@ def inspect_point(x: int, y: int) -> ControlInfo:
 def get_top_level_windows_in_rect(
     bounds: tuple[int, int, int, int],
 ) -> list[ControlInfo] | None:
-    """Return visible top-level UIA windows intersecting ``bounds``.
+    """Return visible top-level windows intersecting ``bounds``.
 
-    ``None`` indicates that UIA enumeration was unavailable or failed, allowing
-    callers to choose a conservative fallback.
+    Uses Win32 ``EnumWindows`` instead of a UIA desktop traversal: a hung
+    application can stall UIA enumeration for ~60s, while the Win32 path
+    stays in the millisecond range. Process names resolve through the shared
+    pid cache. ``None`` indicates that enumeration was unavailable or failed,
+    allowing callers to choose a conservative fallback (fail-safe preserved).
     """
-    root = _get_root_control()
-    if root is None:
+    windows = _enum_windows_win32()
+    if windows is None:
         return None
 
     left, top, right, bottom = bounds
-    windows: list[ControlInfo] = []
-    try:
-        control = getattr(root, "GetFirstChildControl", lambda: None)()
-        while control is not None:
-            control_type = (
-                getattr(control, "ControlTypeName", "") or ""
-            ).lower()
-            visible = bool(getattr(control, "Visible", True))
-            rect = getattr(control, "BoundingRectangle", None)
-            if control_type == "window" and visible and rect is not None:
-                intersects = (
-                    rect.right > left
-                    and rect.left < right
-                    and rect.bottom > top
-                    and rect.top < bottom
-                )
-                if intersects:
-                    windows.append(_control_to_info(control))
-            control = getattr(
-                control, "GetNextSiblingControl", lambda: None
-            )()
-    except Exception as exc:  # pragma: no cover
-        logger.debug("top-level window enumeration failed: %s", exc)
-        return None
-    return windows
+    result: list[ControlInfo] = []
+    for window in windows:
+        w_left, w_top, w_right, w_bottom = window.rect
+        intersects = (
+            w_right > left
+            and w_left < right
+            and w_bottom > top
+            and w_top < bottom
+        )
+        if not intersects:
+            continue
+        result.append(
+            ControlInfo(
+                name=window.title or None,
+                control_type="Window",
+                class_name=window.class_name or None,
+                process_name=_get_process_name_by_pid(window.pid),
+                is_password=False,
+                rect=window.rect,
+                center=((w_left + w_right) // 2, (w_top + w_bottom) // 2),
+            )
+        )
+    return result
 
 
 def _get_process_name(control: object) -> str | None:
@@ -227,9 +347,7 @@ def _get_process_name(control: object) -> str | None:
         proc_id = getattr(control, "ProcessId", None)
         if proc_id is None:
             return None
-        import psutil
-
-        return psutil.Process(proc_id).name()
+        return _get_process_name_by_pid(int(proc_id))
     except Exception:  # pragma: no cover
         return None
 
@@ -252,7 +370,24 @@ def find_control_by_name(name: str) -> ControlInfo | None:
 
 
 def _find_window_by_name(name: str) -> object | None:
-    """Return the first window whose title contains ``name`` (case-insensitive)."""
+    """Return the first UIA window whose title contains ``name`` (case-insensitive).
+
+    Fast path: Win32 ``EnumWindows`` locates the hwnd by title, then
+    ``uiautomation.ControlFromHandle`` bridges it back to a UIA object. When
+    the Win32 path misses or the bridge fails, fall back to the full UIA
+    desktop traversal.
+    """
+    info = _find_window_info_by_name(name)
+    if info is not None and uia is not None:
+        try:
+            control = uia.ControlFromHandle(info.hwnd)
+            if control is not None:
+                return control
+        except Exception as exc:
+            logger.debug(
+                "ControlFromHandle bridge failed for hwnd=%s: %s", info.hwnd, exc
+            )
+
     root = _get_root_control()
     if root is None:
         return None
@@ -343,6 +478,8 @@ def find_control(
     automation_id: str | None = None,
     control_type: str | None = None,
     class_name: str | None = None,
+    # Note: the MCP layer overrides this default to "foreground"
+    # (mcp_server dispatch + tools/schemas.py); direct library callers keep desktop.
     scope: str = "desktop",
     window_name: str | None = None,
     match: str = "contains",
@@ -405,26 +542,45 @@ def wait_for_window(
     timeout: float = 10,
     poll_interval: float = 0.2,
 ) -> dict[str, Any]:
-    """Poll until a window with a matching title appears or disappears."""
-    if not _uia_available():
+    """Poll until a window with a matching title appears or disappears.
+
+    Polling uses a pure Win32 existence check (title match + rect, no UIA
+    bridging) so each poll stays in the millisecond range and cannot be
+    stalled by a hung application's UIA tree. UIA is only used as a fallback
+    when Win32 enumeration is unavailable.
+    """
+    win32_ok = _enum_windows_win32() is not None
+    if not win32_ok and not _uia_available():
         return {"present": False, "timeout": True, "uia_available": False}
 
     deadline = time.time() + timeout
     while time.time() < deadline:
-        window = _find_window_by_name(name)
-        if exists and window is not None:
-            rect = getattr(window, "BoundingRectangle", None)
-            return {
-                "present": True,
-                "name": getattr(window, "Name", None) or None,
-                "rect": (
-                    {"left": rect.left, "top": rect.top, "right": rect.right, "bottom": rect.bottom}
-                    if rect is not None
-                    else None
-                ),
-            }
-        if not exists and window is None:
-            return {"present": False, "timeout": False}
+        if win32_ok:
+            info = _find_window_info_by_name(name)
+            if exists and info is not None:
+                left, top, right, bottom = info.rect
+                return {
+                    "present": True,
+                    "name": info.title,
+                    "rect": {"left": left, "top": top, "right": right, "bottom": bottom},
+                }
+            if not exists and info is None:
+                return {"present": False, "timeout": False}
+        else:
+            window = _find_window_by_name(name)
+            if exists and window is not None:
+                rect = getattr(window, "BoundingRectangle", None)
+                return {
+                    "present": True,
+                    "name": getattr(window, "Name", None) or None,
+                    "rect": (
+                        {"left": rect.left, "top": rect.top, "right": rect.right, "bottom": rect.bottom}
+                        if rect is not None
+                        else None
+                    ),
+                }
+            if not exists and window is None:
+                return {"present": False, "timeout": False}
         time.sleep(poll_interval)
 
     return {"present": not exists, "timeout": True}

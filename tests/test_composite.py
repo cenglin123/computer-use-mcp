@@ -182,6 +182,31 @@ def test_fill_form_fills_all_fields(monkeypatch) -> None:
     assert type_calls == [("alice", 0.02), ("secret", 0.02)]
 
 
+def test_fill_form_default_timings_pass_through_to_core(monkeypatch) -> None:
+    """Default duration/type_interval are left as None so core resolves them."""
+    click_calls = []
+    type_calls = []
+
+    def fake_find_control(**kwargs):
+        return _make_control_result(kwargs["name"])
+
+    monkeypatch.setattr(composite_mod, "find_control", fake_find_control)
+    monkeypatch.setattr(
+        composite_mod, "click",
+        lambda x, y, duration, button="left": click_calls.append(duration),
+    )
+    monkeypatch.setattr(
+        composite_mod, "type_text",
+        lambda text, interval: type_calls.append(interval),
+    )
+
+    result = composite_mod.fill_form([{"name": "Username", "value": "alice"}])
+
+    assert result["filled"] is True
+    assert click_calls == [None]
+    assert type_calls == [None]
+
+
 def test_fill_form_blocks_dangerous_text(monkeypatch) -> None:
     def fake_find_control(**kwargs):
         return _make_control_result(kwargs["name"])

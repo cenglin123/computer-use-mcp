@@ -28,10 +28,10 @@ from mcp.types import (
     Tool,
 )
 
+from computer_use import core
 from computer_use import guidance
 from computer_use.config import load_config
 from computer_use.core import (
-    DEFAULT_MOVE_DURATION,
     CoordinateSystem,
     click,
     compress_for_inline,
@@ -761,7 +761,7 @@ def _dispatch_tool(
         start_y = args["start_y"]
         end_x = args["end_x"]
         end_y = args["end_y"]
-        duration = args.get("duration", DEFAULT_MOVE_DURATION)
+        duration = args.get("duration", core.DEFAULT_MOVE_DURATION)
         button = args.get("button", "left")
         validate_duration(duration)
         size = cs.get_screen_size()
@@ -826,7 +826,7 @@ def _dispatch_tool(
             automation_id=args.get("automation_id"),
             control_type=args.get("control_type"),
             class_name=args.get("class_name"),
-            scope=args.get("scope", "desktop"),
+            scope=args.get("scope", "foreground"),
             window_name=args.get("window_name"),
             match=args.get("match", "contains"),
             sensitive_check=args.get("sensitive_check", True),
@@ -903,7 +903,7 @@ def _dispatch_tool(
         snapshot_arg = args.get("snapshot")
         if not snapshot_arg:
             return json.dumps({"error": "snapshot is required for click_by_uid"})
-        duration = args.get("duration", DEFAULT_MOVE_DURATION)
+        duration = args.get("duration", core.DEFAULT_MOVE_DURATION)
         button = args.get("button", "left")
         result = snapshot.click_by_uid(uid, snapshot_arg, duration=duration, button=button)
         if result.get("error") == "stale_uid":
@@ -916,7 +916,7 @@ def _dispatch_tool(
             text=args["text"],
             match=args.get("match", "contains"),
             scope=args.get("scope", "foreground"),
-            duration=args.get("duration", DEFAULT_MOVE_DURATION),
+            duration=args.get("duration", core.DEFAULT_MOVE_DURATION),
             button=args.get("button", "left"),
         )
         return json.dumps(_with_ui_not_found_next_action(result))
@@ -926,7 +926,7 @@ def _dispatch_tool(
         result = composite.open_menu(
             path=args["path"],
             interval=args.get("interval", 0.3),
-            duration=args.get("duration", DEFAULT_MOVE_DURATION),
+            duration=args.get("duration", core.DEFAULT_MOVE_DURATION),
             button=args.get("button", "left"),
         )
         return json.dumps(_with_ui_not_found_next_action(result))
@@ -935,8 +935,8 @@ def _dispatch_tool(
         from computer_use import composite
         result = composite.fill_form(
             fields=args["fields"],
-            duration=args.get("duration", DEFAULT_MOVE_DURATION),
-            type_interval=args.get("type_interval", 0.01),
+            duration=args.get("duration", core.DEFAULT_MOVE_DURATION),
+            type_interval=args.get("type_interval", core.DEFAULT_TYPE_INTERVAL),
         )
         return json.dumps(_with_ui_not_found_next_action(result))
 
@@ -1264,7 +1264,7 @@ def _dispatch_pointer_tool(
 ) -> str:
     """Dispatch click/move_to by control name or by explicit coordinates."""
     result_key = "clicked" if name == "click" else "moved"
-    duration = args.get("duration", DEFAULT_MOVE_DURATION)
+    duration = args.get("duration", core.DEFAULT_MOVE_DURATION)
     validate_duration(duration)
 
     target_name = args.get("target_name")
@@ -1399,7 +1399,7 @@ def _handle_click_on_screenshot(
     image_x = args["image_x"]
     image_y = args["image_y"]
     button = args.get("button", "left")
-    duration = args.get("duration", DEFAULT_MOVE_DURATION)
+    duration = args.get("duration", core.DEFAULT_MOVE_DURATION)
     is_double = args.get("double_click", False)
 
     meta = _read_screenshot_metadata(screenshot_path)
@@ -1842,8 +1842,19 @@ async def _screenshot_result_content(result_text: str) -> list[TextContent | Ima
     ]
 
 
+def _apply_input_config() -> None:
+    """Apply ``input.*`` configuration to the core input timing defaults."""
+    input_cfg = load_config().get("input", {})
+    core.apply_input_settings(
+        action_pause=input_cfg.get("action_pause"),
+        move_duration=input_cfg.get("move_duration"),
+        type_interval=input_cfg.get("type_interval"),
+    )
+
+
 async def serve() -> None:
     _setup_logging()
+    _apply_input_config()
     server = Server("computer-use")
 
     @server.list_tools()

@@ -224,4 +224,4 @@ MCP 只能限制自己未来返回的内联图像，不能删除宿主对话历�
 
 **原因**：`screenshot` 的敏感窗口检查和窗口/控件查找都走 UIA 全桌面树枚举；桌面上任一应用不响应 UIA 时，COM 调用会挂起数十秒，元素宿主进程退出或卡死时属性访问直接抛 COMError 并使整个枚举失败。基准实测：`get_top_level_windows_in_rect` 中位 60.5s 且返回 0 个窗口。
 
-**解决**：按标题找窗口优先用 Win32 `EnumWindows`（毫秒级，不需要 UIA 树）；UIA 遍历对单元素 COM 错误应容错跳过而非整体失败；敏感窗口检查需要超时保护与回退路径。
+**解决**（2026-07-24 已修复，见 `docs/plans/completed/20260724-input-and-uia-latency.md`）：窗口标题查找与敏感窗口检查已改走 Win32 `EnumWindows` 快速路径（`ui_automation._enum_windows_win32`），`_find_window_by_name` 保持返回 UIA 对象但内部经 Win32 + `ControlFromHandle` 桥接；`_collect_descendants` 与 snapshot 遍历对单元素 COMError 容错跳过并标记 `truncated`。若未来新增 UIA 全桌面枚举路径，须沿用同一容错与回退模式。

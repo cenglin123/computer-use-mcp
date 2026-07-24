@@ -50,7 +50,9 @@ screenshot 保存 PNG 到本地并返回路径。读取该文件即可观察界�
 
 ### 输入类
 
-- `click` / `move_to`：鼠标操作。坐标必须落在主显示器内且非负。光标会平滑移动到目标位置，默认耗时 0.2 秒（来自 `computer_use.core.DEFAULT_MOVE_DURATION`）；可通过 `duration` 参数调整，避免快速移动导致悬停菜单关闭。`duration` 必须是非负有限数（`>= 0` 且不能为 NaN），否则抛出 `ValueError`。
+- `click` / `move_to`：鼠标操作。坐标必须落在主显示器内且非负。光标会平滑移动到目标位置，默认耗时 0.1 秒（来自 `computer_use.core.DEFAULT_MOVE_DURATION`，可用 config.yaml 的 `input.move_duration` 调整）；可通过 `duration` 参数调整，避免快速移动导致悬停菜单关闭。`duration` 必须是非负有限数（`>= 0` 且不能为 NaN），否则抛出 `ValueError`。
+  - 输入节奏由 pyautogui 全局 `PAUSE`（默认 0.02 秒，可用 `input.action_pause` 调整）控制；它是进程级全局开关，调大会连带减慢所有输入工具，无法按工具粒度回退。
+  - `mouse_down` / `mouse_up` / `drag` 移动到起始点的第一步 `moveTo` 不传 duration（瞬时跳转），不受 `DEFAULT_MOVE_DURATION` 管控；只有拖拽的第二段移动使用 duration。
   - `click` 支持 `button` 参数：`left`（默认）/`right`/`middle`。
   - `click` 支持 `double_click=true`：执行原生双击，兼容 `target_name` 和坐标两种定位模式，也兼容 `button`。
   - 支持 `target_name` 参数：按 UIA 控件名称定位，命中后取控件中心点击/移动；未命中且同时提供了 `(x, y)` 时回退到坐标模式。
@@ -69,7 +71,7 @@ screenshot 保存 PNG 到本地并返回路径。读取该文件即可观察界�
 
 ### 控件类
 
-- `find_control`：按 `name`、`automation_id`、`control_type`、`class_name` 在指定作用域内查找控件，返回矩形和中心坐标。支持 `scope=desktop/foreground/window`，支持 `match=exact/contains/startswith`。未命中时返回结构化结果，便于模型换查询重试。
+- `find_control`：按 `name`、`automation_id`、`control_type`、`class_name` 在指定作用域内查找控件，返回矩形和中心坐标。支持 `scope=desktop/foreground/window`，支持 `match=exact/contains/startswith`。MCP 层默认 `scope=foreground`（仅前台窗口，枚举更快）；需要遍历完整桌面时显式传 `scope=desktop`。未命中时返回结构化结果，便于模型换查询重试。
 - `inspect_point`：返回某坐标下的 UIA 控件信息（若可用），用于确认点击目标。已注册为 MCP 工具，可直接调用。
 - `wait_for_window`：事件驱动等待窗口出现或消失，替代固定 `sleep`。默认每 200ms 轮询，超时返回 `{"timeout": true}`。
 - `wait_for_control`：事件驱动等待前台窗口内的指定控件变为可用（存在、启用、可见），或等待其消失。

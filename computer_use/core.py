@@ -26,8 +26,40 @@ except Exception:  # pragma: no cover
 # Suppress pyautogui failsafe moving too fast warnings in headless tests.
 pyautogui.FAILSAFE = True
 
+#: Process-wide pause (seconds) inserted by pyautogui after every input call.
+#: This is a single global switch shared by all input tools; it cannot be
+#: tuned per tool. FAILSAFE stays enabled regardless of this value.
+DEFAULT_ACTION_PAUSE: float = 0.02
+
 #: Default duration (seconds) for smooth cursor movement in mouse tools.
-DEFAULT_MOVE_DURATION: float = 0.2
+DEFAULT_MOVE_DURATION: float = 0.1
+
+#: Default interval (seconds) between keystrokes in type_text.
+DEFAULT_TYPE_INTERVAL: float = 0.005
+
+pyautogui.PAUSE = DEFAULT_ACTION_PAUSE
+
+
+def apply_input_settings(
+    action_pause: float | None = None,
+    move_duration: float | None = None,
+    type_interval: float | None = None,
+) -> None:
+    """Apply configured input timing defaults process-wide.
+
+    ``None`` leaves the current value unchanged. Called once at server
+    startup from the loaded configuration. ``action_pause`` maps to the
+    global ``pyautogui.PAUSE`` and therefore affects every input tool,
+    not just one.
+    """
+    global DEFAULT_ACTION_PAUSE, DEFAULT_MOVE_DURATION, DEFAULT_TYPE_INTERVAL
+    if action_pause is not None:
+        DEFAULT_ACTION_PAUSE = action_pause
+    if move_duration is not None:
+        DEFAULT_MOVE_DURATION = move_duration
+    if type_interval is not None:
+        DEFAULT_TYPE_INTERVAL = type_interval
+    pyautogui.PAUSE = DEFAULT_ACTION_PAUSE
 
 #: Supported mouse buttons for low-level input primitives.
 VALID_MOUSE_BUTTONS = {"left", "right", "middle"}
@@ -408,16 +440,19 @@ def _validate_current_input_coordinate() -> tuple[int, int]:
     return x, y
 
 
-def click(x: int, y: int, duration: float = DEFAULT_MOVE_DURATION, button: str = "left") -> None:
+def click(x: int, y: int, duration: float | None = None, button: str = "left") -> None:
     """Click at physical virtual screen coordinates (x, y).
 
     Args:
         duration: Seconds to spend moving the cursor to the target before
-            clicking. Defaults to ``DEFAULT_MOVE_DURATION``. A small positive
+            clicking. ``None`` (default) resolves to ``DEFAULT_MOVE_DURATION``
+            at call time, so startup configuration applies. A small positive
             value keeps hover-activated menus open.
         button: Mouse button to click. One of ``left`` (default), ``right``,
             or ``middle``.
     """
+    if duration is None:
+        duration = DEFAULT_MOVE_DURATION
     validate_duration(duration)
     button = validate_button(button)
     cs = get_coordinate_system()
@@ -425,15 +460,18 @@ def click(x: int, y: int, duration: float = DEFAULT_MOVE_DURATION, button: str =
     pyautogui.click(phys_x, phys_y, duration=duration, button=button)
 
 
-def double_click(x: int, y: int, duration: float = DEFAULT_MOVE_DURATION, button: str = "left") -> None:
+def double_click(x: int, y: int, duration: float | None = None, button: str = "left") -> None:
     """Double-click at physical virtual screen coordinates (x, y).
 
     Args:
         duration: Seconds to spend moving the cursor to the target before
-            double-clicking. Defaults to ``DEFAULT_MOVE_DURATION``.
+            double-clicking. ``None`` (default) resolves to
+            ``DEFAULT_MOVE_DURATION`` at call time.
         button: Mouse button to double-click. One of ``left`` (default),
             ``right``, or ``middle``.
     """
+    if duration is None:
+        duration = DEFAULT_MOVE_DURATION
     validate_duration(duration)
     button = validate_button(button)
     cs = get_coordinate_system()
@@ -441,14 +479,16 @@ def double_click(x: int, y: int, duration: float = DEFAULT_MOVE_DURATION, button
     pyautogui.doubleClick(phys_x, phys_y, duration=duration, button=button)
 
 
-def move_to(x: int, y: int, duration: float = DEFAULT_MOVE_DURATION) -> None:
+def move_to(x: int, y: int, duration: float | None = None) -> None:
     """Move the cursor to physical virtual screen coordinates (x, y).
 
     Args:
-        duration: Seconds to spend moving the cursor. Defaults to
-            ``DEFAULT_MOVE_DURATION``. A small positive value keeps
-            hover-activated menus open.
+        duration: Seconds to spend moving the cursor. ``None`` (default)
+            resolves to ``DEFAULT_MOVE_DURATION`` at call time. A small
+            positive value keeps hover-activated menus open.
     """
+    if duration is None:
+        duration = DEFAULT_MOVE_DURATION
     validate_duration(duration)
     cs = get_coordinate_system()
     phys_x, phys_y = _validate_input_coordinate(cs, x, y)
@@ -466,7 +506,16 @@ def scroll(amount: int, x: int | None = None, y: int | None = None) -> None:
         pyautogui.scroll(amount)
 
 
-def type_text(text: str, interval: float = 0.01) -> None:
+def type_text(text: str, interval: float | None = None) -> None:
+    """Type *text* keystroke by keystroke.
+
+    Args:
+        interval: Seconds between keystrokes. ``None`` (default) resolves to
+            ``DEFAULT_TYPE_INTERVAL`` at call time, so startup configuration
+            applies.
+    """
+    if interval is None:
+        interval = DEFAULT_TYPE_INTERVAL
     _validate_current_input_coordinate()
     pyautogui.typewrite(text, interval=interval)
 
@@ -481,6 +530,8 @@ def mouse_down(x: int, y: int, button: str = "left") -> None:
     button = validate_button(button)
     cs = get_coordinate_system()
     phys_x, phys_y = _validate_input_coordinate(cs, x, y)
+    # The initial moveTo intentionally passes no duration (instant jump); it
+    # is not governed by DEFAULT_MOVE_DURATION.
     pyautogui.moveTo(phys_x, phys_y)
     pyautogui.mouseDown(button=button)
 
@@ -491,6 +542,8 @@ def mouse_up(x: int | None = None, y: int | None = None, button: str = "left") -
     if x is not None and y is not None:
         cs = get_coordinate_system()
         phys_x, phys_y = _validate_input_coordinate(cs, x, y)
+        # The initial moveTo intentionally passes no duration (instant jump);
+        # it is not governed by DEFAULT_MOVE_DURATION.
         pyautogui.moveTo(phys_x, phys_y)
     else:
         _validate_current_input_coordinate()
@@ -502,21 +555,26 @@ def drag(
     start_y: int,
     end_x: int,
     end_y: int,
-    duration: float = DEFAULT_MOVE_DURATION,
+    duration: float | None = None,
     button: str = "left",
 ) -> None:
     """Drag the mouse from (start_x, start_y) to (end_x, end_y).
 
     Args:
         duration: Seconds to spend moving the cursor from the start point to
-            the end point while the button is held.
+            the end point while the button is held. ``None`` (default)
+            resolves to ``DEFAULT_MOVE_DURATION`` at call time.
         button: Mouse button to hold during the drag. Defaults to ``left``.
     """
+    if duration is None:
+        duration = DEFAULT_MOVE_DURATION
     validate_duration(duration)
     button = validate_button(button)
     cs = get_coordinate_system()
     phys_start_x, phys_start_y = _validate_input_coordinate(cs, start_x, start_y)
     phys_end_x, phys_end_y = _validate_input_coordinate(cs, end_x, end_y)
+    # The initial moveTo to the start point intentionally passes no duration
+    # (instant jump); it is not governed by DEFAULT_MOVE_DURATION.
     pyautogui.moveTo(phys_start_x, phys_start_y)
     pyautogui.mouseDown(button=button)
     pyautogui.moveTo(phys_end_x, phys_end_y, duration=duration)

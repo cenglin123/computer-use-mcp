@@ -18,6 +18,12 @@
 #### 变更内容
 - trace 实测（1159 个 trace）+ 微基准确认：性能主瓶颈是 agent 回合制（97% agent gap），服务器侧瓶颈为输入人为延迟、UIA 全桌面枚举（可被无响应应用挂起 ~60s 或 COMError 崩溃，系 screenshot max 61s 离群点根因）、截图敏感检查附加开销。陷阱与修复方向写入 docs/pitfalls.md，教训写入 MEMORY.md。
 
+### perf: 第一梯队优化——输入延迟下调 + UIA 枚举 Win32 化与容错
+
+#### 变更内容
+- 输入提速：pyautogui.PAUSE 0.1→0.02、move_duration 0.2→0.1、type_interval 0.01→0.005，新增 input.* 配置键（加载时钳制，可调回旧值）。UIA 提速与稳定性：窗口标题查找/敏感窗口检查改走 Win32 EnumWindows（wait_for_window 命中 1804ms→0.7ms，敏感检查 ~800ms→0.31ms），_find_window_by_name 保持 UIA 对象返回但经 ControlFromHandle 桥接，UIA 遍历单元素 COMError 容错并标记 truncated。行为变更：find_control MCP 默认 scope 改 foreground（显式 desktop 不变）。迁移影响：目标应用丢键时按 config.yaml input.* 旧值回退；中文 IME 激活时输入会被组合截获（环境因素）。验收：569 pytest 全绿 + ocsr 独立验收审计通过 + 真实桌面手动验证。计划：docs/plans/completed/20260724-input-and-uia-latency.md。
+
+
 
 ---
 

@@ -204,6 +204,27 @@ def test_get_ui_snapshot_truncation(monkeypatch, _fake_tree) -> None:
     assert result["truncated"] is True
 
 
+def test_get_ui_snapshot_marks_truncated_on_control_com_failure(
+    monkeypatch, _fake_tree
+) -> None:
+    _stub_process_name(monkeypatch)
+    # A hung/dead element raises COMError when its children are enumerated;
+    # the snapshot must survive and flag itself as incomplete.
+    bad_child = _fake_tree._children[0]
+    bad_child.GetFirstChildControl = MagicMock(
+        side_effect=RuntimeError("COMError: hung application")
+    )
+    snapshot_mod.uia = MagicMock()
+    snapshot_mod.uia.GetForegroundControl.return_value = _fake_tree
+    monkeypatch.setattr(snapshot_mod.pyautogui, "position", lambda: (0, 0))
+
+    result = snapshot_mod.get_ui_snapshot()
+    assert result["truncated"] is True
+    names = [control["name"] for control in result["controls"]]
+    assert "Test Window" in names
+    assert "OK" in names
+
+
 def test_get_ui_snapshot_invalid_scope() -> None:
     snapshot_mod.uia = MagicMock()
     with pytest.raises(ValueError, match="Invalid scope"):

@@ -46,6 +46,11 @@ _DEFAULTS: dict[str, Any] = {
     "display": {
         "default_monitor": 1,
     },
+    "input": {
+        "action_pause": 0.02,
+        "move_duration": 0.1,
+        "type_interval": 0.005,
+    },
     "image": {
         "inline": {
             "max_width": 1600,
@@ -86,6 +91,19 @@ def _positive_int(value: Any, default: int) -> int:
     return parsed if parsed > 0 else default
 
 
+def _clamped_float(value: Any, default: float, minimum: float, maximum: float) -> float:
+    """Parse *value* as a float clamped into [minimum, maximum]."""
+    if isinstance(value, bool):
+        return default
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    if parsed != parsed:  # NaN
+        return default
+    return max(minimum, min(maximum, parsed))
+
+
 def _load_config(path: Path | None = None) -> dict[str, Any]:
     path = path or DEFAULT_CONFIG_PATH
     config = {
@@ -96,6 +114,7 @@ def _load_config(path: Path | None = None) -> dict[str, Any]:
         "review_dir": _expand_user(_DEFAULTS["review_dir"]),
         "safety": dict(_DEFAULTS["safety"]),
         "display": dict(_DEFAULTS["display"]),
+        "input": dict(_DEFAULTS["input"]),
         "image": deepcopy(_DEFAULTS["image"]),
         "memory": deepcopy(_DEFAULTS["memory"]),
     }
@@ -142,6 +161,28 @@ def _load_config(path: Path | None = None) -> dict[str, Any]:
     config["display"]["default_monitor"] = int(
         display.get("default_monitor", _DEFAULTS["display"]["default_monitor"])
     )
+
+    input_cfg = data.get("input", {})
+    config["input"] = {
+        "action_pause": _clamped_float(
+            input_cfg.get("action_pause", _DEFAULTS["input"]["action_pause"]),
+            _DEFAULTS["input"]["action_pause"],
+            0.0,
+            0.1,
+        ),
+        "move_duration": _clamped_float(
+            input_cfg.get("move_duration", _DEFAULTS["input"]["move_duration"]),
+            _DEFAULTS["input"]["move_duration"],
+            0.0,
+            1.0,
+        ),
+        "type_interval": _clamped_float(
+            input_cfg.get("type_interval", _DEFAULTS["input"]["type_interval"]),
+            _DEFAULTS["input"]["type_interval"],
+            0.0,
+            0.1,
+        ),
+    }
 
     image = data.get("image", {})
     inline_cfg = image.get("inline", {})

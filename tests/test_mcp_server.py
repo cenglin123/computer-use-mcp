@@ -1194,8 +1194,8 @@ def test_click_default_duration(monkeypatch) -> None:
     monkeypatch.setattr(server, "click", lambda x, y, duration: calls.append((x, y, duration)))
     result = _call_tool("click", {"x": 100, "y": 200})
     data = json.loads(result)
-    assert data["duration"] == 0.2
-    assert calls == [(100, 200, 0.2)]
+    assert data["duration"] == 0.1
+    assert calls == [(100, 200, 0.1)]
 
 
 def test_move_to_default_duration(monkeypatch) -> None:
@@ -1205,8 +1205,8 @@ def test_move_to_default_duration(monkeypatch) -> None:
     monkeypatch.setattr(server, "move_to", lambda x, y, duration: calls.append((x, y, duration)))
     result = _call_tool("move_to", {"x": 100, "y": 200})
     data = json.loads(result)
-    assert data["duration"] == 0.2
-    assert calls == [(100, 200, 0.2)]
+    assert data["duration"] == 0.1
+    assert calls == [(100, 200, 0.1)]
 
 
 def test_click_negative_duration_returns_error() -> None:
@@ -1253,6 +1253,40 @@ def test_find_control_tool_dispatch(monkeypatch) -> None:
             "sensitive_check": True,
         }
     ]
+
+
+def test_find_control_default_scope_is_foreground(monkeypatch) -> None:
+    import computer_use.mcp_server as server
+
+    calls = []
+
+    def fake_find_control(**kwargs):
+        calls.append(kwargs)
+        return {"found": True, "name": "OK"}
+
+    monkeypatch.setattr(server, "find_control", fake_find_control)
+
+    result = _call_tool("find_control", {"name": "Tools"})
+    data = json.loads(result)
+    assert data["found"] is True
+    assert calls[0]["scope"] == "foreground"
+
+
+def test_find_control_explicit_desktop_scope_unchanged(monkeypatch) -> None:
+    import computer_use.mcp_server as server
+
+    calls = []
+
+    def fake_find_control(**kwargs):
+        calls.append(kwargs)
+        return {"found": True, "name": "OK"}
+
+    monkeypatch.setattr(server, "find_control", fake_find_control)
+
+    result = _call_tool("find_control", {"name": "Tools", "scope": "desktop"})
+    data = json.loads(result)
+    assert data["found"] is True
+    assert calls[0]["scope"] == "desktop"
 
 
 def test_inspect_point_tool_dispatch(monkeypatch) -> None:
@@ -1577,7 +1611,7 @@ class TestLowLevelInputTools:
         data = json.loads(result)
         assert data["clicked"] is True
         assert data["button"] == "right"
-        assert calls == [(100, 200, 0.2, "right")]
+        assert calls == [(100, 200, 0.1, "right")]
 
     def test_mouse_down_and_up(self, monkeypatch) -> None:
         import computer_use.mcp_server as server
@@ -1604,7 +1638,7 @@ class TestLowLevelInputTools:
         result = _call_tool("drag", {"start_x": 10, "start_y": 20, "end_x": 110, "end_y": 120, "button": "left"})
         data = json.loads(result)
         assert data["dragged"] is True
-        assert calls == [(10, 20, 110, 120, 0.2, "left")]
+        assert calls == [(10, 20, 110, 120, 0.1, "left")]
 
     def test_drag_rejects_sensitive_start_before_input(self, monkeypatch) -> None:
         import computer_use.mcp_server as server
@@ -1941,7 +1975,7 @@ def test_click_on_screenshot_maps_coordinates(monkeypatch, tmp_path) -> None:
     assert data["screen_y"] == 48
     assert data["coordinate_space"] == "monitor"
     assert data["monitor"] == 1
-    assert click_calls == [(213, 48, 0.2)]
+    assert click_calls == [(213, 48, 0.1)]
 
 
 def test_click_on_screenshot_missing_metadata(tmp_path) -> None:
@@ -2116,7 +2150,7 @@ def test_click_on_screenshot_works_with_crop(monkeypatch, tmp_path) -> None:
     assert data["clicked"] is True
     assert data["screen_x"] == 180
     assert data["screen_y"] == 300
-    assert click_calls == [(180, 300, 0.2)]
+    assert click_calls == [(180, 300, 0.1)]
 
 
 def _make_control_result(name: str = "OK") -> dict:
@@ -2148,12 +2182,12 @@ def test_click_by_target_name(monkeypatch) -> None:
     assert data["clicked"] is True
     assert data["x"] == 150
     assert data["y"] == 250
-    assert data["duration"] == 0.2
+    assert data["duration"] == 0.1
     assert data["mode"] == "uia"
     assert data["target_name"] == "OK"
     assert data["match"] == "exact"
     assert data["control"]["process_name"] == "app.exe"
-    assert click_calls == [(150, 250, 0.2)]
+    assert click_calls == [(150, 250, 0.1)]
     assert find_calls == [
         {"name": "OK", "match": "exact", "scope": "desktop", "sensitive_check": False}
     ]
@@ -2200,7 +2234,7 @@ def test_move_to_by_target_name(monkeypatch) -> None:
     assert data["y"] == 250
     assert data["mode"] == "uia"
     assert data["target_name"] == "Cancel"
-    assert move_calls == [(150, 250, 0.2)]
+    assert move_calls == [(150, 250, 0.1)]
     assert find_calls == [
         {"name": "Cancel", "match": "contains", "scope": "desktop", "sensitive_check": False}
     ]
@@ -2248,7 +2282,7 @@ def test_click_target_name_not_found_fallback_to_coords(monkeypatch) -> None:
     assert data["x"] == 100
     assert data["y"] == 200
     assert data["mode"] == "coordinate"
-    assert click_calls == [(100, 200, 0.2)]
+    assert click_calls == [(100, 200, 0.1)]
 
 
 def test_click_target_name_safety_block(monkeypatch) -> None:
@@ -2380,7 +2414,7 @@ def test_click_double_click_by_target_name(monkeypatch) -> None:
     assert data["double_click"] is True
     assert data["mode"] == "uia"
     assert data["target_name"] == "HiBit Uninstaller"
-    assert calls == [(300, 300, 0.2, "left")]
+    assert calls == [(300, 300, 0.1, "left")]
 
 
 def test_click_double_click_with_button(monkeypatch) -> None:
@@ -2407,7 +2441,7 @@ def test_click_double_click_with_button(monkeypatch) -> None:
     assert data["clicked"] is True
     assert data["double_click"] is True
     assert data["button"] == "right"
-    assert calls == [(120, 220, 0.2, "right")]
+    assert calls == [(120, 220, 0.1, "right")]
 
 
 

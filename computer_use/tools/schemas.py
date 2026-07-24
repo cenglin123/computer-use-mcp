@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from mcp.types import Tool
 
-from computer_use.core import DEFAULT_MOVE_DURATION, VALID_MOUSE_BUTTONS
+from computer_use.core import DEFAULT_MOVE_DURATION, DEFAULT_TYPE_INTERVAL, VALID_MOUSE_BUTTONS
 from computer_use.tool_contract import BATCH_ACTION_TOOL_NAMES, TASK_STEP_TOOL_NAMES
 
 
@@ -322,7 +322,7 @@ TOOLS: list[Tool] = [
                 "automation_id": {"type": "string"},
                 "control_type": {"type": "string", "description": "e.g. Button, MenuItem, Window"},
                 "class_name": {"type": "string"},
-                "scope": {"type": "string", "enum": ["desktop", "foreground", "window"], "default": "desktop"},
+                "scope": {"type": "string", "enum": ["desktop", "foreground", "window"], "default": "foreground"},
                 "window_name": {"type": "string", "description": "Required when scope=window"},
                 "match": {"type": "string", "enum": ["exact", "contains", "startswith"], "default": "contains"},
                 "sensitive_check": {"type": "boolean", "default": True},
@@ -468,7 +468,7 @@ TOOLS: list[Tool] = [
                     },
                 },
                 "duration": {"type": "number", "default": DEFAULT_MOVE_DURATION},
-                "type_interval": {"type": "number", "default": 0.01},
+                "type_interval": {"type": "number", "default": DEFAULT_TYPE_INTERVAL},
             },
             "required": ["fields"],
         },

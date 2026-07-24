@@ -14,7 +14,6 @@ from computer_use.safety import (
     validate_monitor_index,
     validate_text_input,
 )
-DEFAULT_MOVE_DURATION = 0.2
 
 
 def load_config() -> dict:
@@ -107,8 +106,8 @@ def main(argv: list[str] | None = None) -> int:
     p_click.add_argument(
         "--duration",
         type=float,
-        default=DEFAULT_MOVE_DURATION,
-        help=f"Seconds to spend moving the cursor before clicking (default: {DEFAULT_MOVE_DURATION})",
+        default=None,
+        help="Seconds to spend moving the cursor before clicking (default: core DEFAULT_MOVE_DURATION)",
     )
 
     p_move = sub.add_parser("move", help="Move mouse to primary-screen physical coordinates")
@@ -117,8 +116,8 @@ def main(argv: list[str] | None = None) -> int:
     p_move.add_argument(
         "--duration",
         type=float,
-        default=DEFAULT_MOVE_DURATION,
-        help=f"Seconds to spend moving the cursor (default: {DEFAULT_MOVE_DURATION})",
+        default=None,
+        help="Seconds to spend moving the cursor (default: core DEFAULT_MOVE_DURATION)",
     )
 
     p_scroll = sub.add_parser("scroll", help="Scroll at current or given position")
@@ -190,13 +189,18 @@ def main(argv: list[str] | None = None) -> int:
         action: Callable[[int, int, float], None],
         result_key: str,
     ) -> None:
-        validate_duration(args.duration)
+        # Resolve the default lazily so non-input subcommands (doctor, tasks)
+        # never import pyautogui-dependent modules.
+        from computer_use.core import DEFAULT_MOVE_DURATION
+
+        duration = args.duration if args.duration is not None else DEFAULT_MOVE_DURATION
+        validate_duration(duration)
         size = cs.get_screen_size()
         validate_coordinate(args.x, args.y, size.width, size.height, monitors=cs.monitors)
         info = inspect_point(args.x, args.y)
         check_target_window(info.process_name, info.class_name, info.control_type)
-        action(args.x, args.y, args.duration)
-        print(json.dumps({result_key: True, "x": args.x, "y": args.y, "duration": args.duration}))
+        action(args.x, args.y, duration)
+        print(json.dumps({result_key: True, "x": args.x, "y": args.y, "duration": duration}))
 
     try:
         if args.cmd == "screenshot":
