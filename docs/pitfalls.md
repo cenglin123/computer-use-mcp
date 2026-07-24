@@ -217,3 +217,11 @@ MCP 只能限制自己未来返回的内联图像，不能删除宿主对话历�
 **原因**：存在未结束的显式业务任务时，MCP 分发层强制要求每次顶层调用显式传 `task_id`，防止归属丢失。task 管理工具和只读的 `review_task` 不受此约束。
 
 **解决**：把响应中的 `active_task_id` 加到重试调用的 `task_id` 参数；若有多个 active task，先用 `finish_task(..., cancel=true)` 或选定其中之一再继续。
+
+## UIA 全桌面枚举被无响应应用挂起或崩溃
+
+**现象**：`screenshot` 偶发耗时 60 秒以上（trace 实测 max 61s）；`wait_for_window` / `find_control`（desktop scope）偶发 `COMError`（"事件无法调用任何订户"）整体失败。
+
+**原因**：`screenshot` 的敏感窗口检查和窗口/控件查找都走 UIA 全桌面树枚举；桌面上任一应用不响应 UIA 时，COM 调用会挂起数十秒，元素宿主进程退出或卡死时属性访问直接抛 COMError 并使整个枚举失败。基准实测：`get_top_level_windows_in_rect` 中位 60.5s 且返回 0 个窗口。
+
+**解决**：按标题找窗口优先用 Win32 `EnumWindows`（毫秒级，不需要 UIA 树）；UIA 遍历对单元素 COM 错误应容错跳过而非整体失败；敏感窗口检查需要超时保护与回退路径。

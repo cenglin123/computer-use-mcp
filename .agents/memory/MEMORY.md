@@ -54,6 +54,7 @@
 20. **中断按证据闭合度裁决**：用户为逃离死循环而中断时，只有已形成 `trial/result/verification/conclusion` 闭环的局部片段适合成为失败经验。裸中断和 standalone 不进入长期记忆；候选至少由两个不同 episode 的一致证据晋升，冲突证据先标记 contested 并停止注入。
 21. **记忆外发用白名单重建，不靠自由文本脱敏**：路径和敏感 key 的递归脱敏不能证明 goal/summary/segment 安全；远程评估只从空对象构造固定统计字段，仓库导出默认只给占位符，人工改写并显式确认隐私后才能落盘。候选去重需区分同义、模糊和矛盾，且保留人工晋升与撤回审计链。
 22. **Git 自动更新检测应判断本地是否严格落后**：比较 `HEAD` 与 `@{u}` 是否相等不够，会误判本地领先为需要更新。正确做法是用 `git rev-list HEAD..@{u}` 检查上游是否有本地没有的 commit；只有上游严格领先时才执行 `git pull` + `pip install -e .`，避免覆盖未推送的本地提交。
+23. **性能瓶颈在 agent 回合而非工具执行**：SAP 案例实测 17 分钟任务中工具执行仅 ~15s（97% 是 agent gap）。服务器侧三大可优化点：输入人为延迟（0.2s 平滑 + pyautogui PAUSE 0.1s 放大）、UIA 全桌面枚举（`activate_window` 中位 5.2s，且可被无响应应用挂起 ~60s 或直接 COMError 崩溃——trace 中 screenshot max 61s 的根因是敏感窗口检查）、screenshot 附加开销（原始抓取+编码 ~50ms，实测中位 882ms）。压缩回合数的主方向是 UIA-first（文本树观察 + uid 动作），前提是 UIA 路径本身先提速。
 
 ## 参考文件
 

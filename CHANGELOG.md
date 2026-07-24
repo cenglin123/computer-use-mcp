@@ -13,6 +13,12 @@
 #### 变更内容
 - 差距补齐（保留现有定制布局）：新增 scripts/maintain.py 维护管线（适配 .agents/memory/ 路径），MEMORY.md 增加脚本维护的索引标记段，新增 .agents/memory/user/role.md 用户画像；AGENTS.md 新增「任务前记忆检索」与「docs/ 文件的治理规则」两段，「更新 MCP 服务器」细节下沉至 docs/deployment.md 只留指针；audit.py 行/词预算经用户确认校准为 200 行/600 词（空白分词口径对中文失准）；docs/superpowers/ 两个计划/设计文件迁入 docs/plans/completed/ 消除 ORPHAN。迁移影响：定期审计入口从 audit.py 改为 maintain.py；无代码变更。
 
+### docs: 沉淀 computer-use 性能瓶颈分析
+
+#### 变更内容
+- trace 实测（1159 个 trace）+ 微基准确认：性能主瓶颈是 agent 回合制（97% agent gap），服务器侧瓶颈为输入人为延迟、UIA 全桌面枚举（可被无响应应用挂起 ~60s 或 COMError 崩溃，系 screenshot max 61s 离群点根因）、截图敏感检查附加开销。陷阱与修复方向写入 docs/pitfalls.md，教训写入 MEMORY.md。
+
+
 ---
 
 ## 2026-07-23
