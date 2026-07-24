@@ -2,6 +2,16 @@
 
 > 跨会话沉淀的关键上下文。只保留**通用**、**可复用**的经验；单次任务的具体坐标、截图路径、时间线等应留在反馈日志中，不进入长期记忆。
 
+## 记忆索引
+
+<!-- memory-index:start -->
+> 本段由 `python scripts/maintain.py` 自动重建，禁止手工编辑。
+> 最近重建：2026-07-24 20:53
+
+### user
+- [role.md](user/role.md) — 用户画像 · 更新于 2026-07-24
+<!-- memory-index:end -->
+
 ## 用户偏好
 
 - 语言：中文。
@@ -16,6 +26,7 @@
 - **默认本地状态根目录**：新安装默认使用 `~/.computer-use/` 保存配置、日志、截图、trace 和业务 task；旧 `~/.kimi-code/mcp/computer-use/config.yaml` 仅作为兼容 fallback。
 - **自动复盘记忆（默认关闭）**：显式 task 可冻结不可变 episode，后台经 L1 candidate、双 episode 证据晋升到 L2 active，并在相似任务执行前检索；仓库 MEMORY.md 只能显式预览/确认导出。
 - **核心依赖**：`pyautogui`（输入控制）、可选 `uiautomation`（UIA 控件）、`mss`（截图）。
+- **文档维护管线**：`python scripts/maintain.py`（重建记忆索引 + audit/同步检查 + 活性报告）。两个易踩点：`audit.py` 死链检查按**链接所在文件自身目录**解析相对路径（如 MEMORY.md 里须写 `../../docs/x.md`）；AGENTS.md 词数预算经用户确认校准为 200 行/600 词（空白分词口径对中文失准，理由见 `scripts/audit.py` line_budget 注释），不要按上游 400 词"修回去"。
 - **运行测试**：`.venv/Scripts/pytest tests/ -v`。
 - **运行 CLI**：`.venv/Scripts/python -m computer_use`。
 
@@ -46,9 +57,9 @@
 
 ## 参考文件
 
-- 系统设计：[docs/overview.md](/docs/overview.md)
-- 工具约定：[docs/api.md](/docs/api.md)
-- 环境陷阱：[docs/pitfalls.md](/docs/pitfalls.md)
+- 系统设计：[docs/overview.md](../../docs/overview.md)
+- 工具约定：[docs/api.md](../../docs/api.md)
+- 环境陷阱：[docs/pitfalls.md](../../docs/pitfalls.md)
 
 ## 参考文献
 

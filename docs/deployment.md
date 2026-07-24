@@ -122,6 +122,28 @@ python tools\smoke_mcp_client.py --server .\.venv\Scripts\python.exe --args -m c
 
 该脚本只验证协议、`tools/list`、`prompts/list` 和只读 `get_monitors`，不点击、不输入。
 
+## 更新 MCP 服务器
+
+项目提供两种更新方式，agent 接手时无需反复询问用户：
+
+- **手动更新**：使用 `python -m computer_use.mcp_server`，由用户/Agent 在需要时执行 `git pull` + `pip install -e .` + 重载 MCP 客户端。适合想完全控制更新时机或网络不稳定的场景。
+- **自动更新**：使用 `python -m computer_use.mcp_server_auto`，每次启动时检查上游是否有新 commit，有新提交则自动拉取、重装并同步 SKILL；失败时按指数退避最多重试 5 次，仍失败则回退到当前已安装的 server 版本。每次结果（成功/失败/跳过、尝试次数、错误信息）写入 `~/.computer-use/auto_update.json`，可用 MCP 工具 `get_auto_update_status` 或直接读该文件确认上次更新状态。类似 `chrome-devtools-mcp` 的 `npx -y ...@latest` 模式。
+
+OpenCode 配置示例（自动更新）：
+
+```json
+"computer-use": {
+  "command": [
+    "D:\\\\project\\\\computer-use-mcp\\\\.venv\\\\Scripts\\\\python.exe",
+    "-m", "computer_use.mcp_server_auto"
+  ],
+  "enabled": true,
+  "type": "local"
+}
+```
+
+agent 收到"更新 MCP 工具"请求时，先检查当前 OpenCode 配置使用的是哪个入口；若已是 `mcp_server_auto`，只需重载 MCP 客户端即可触发更新。若用户希望切换模式，展示上述配置并说明差异后协助修改。
+
 ## 持久化与备份
 
 - 默认配置不启用持久化数据库。开启 `memory.enabled` 后会在 `~/.computer-use/memory/memory.db` 创建本地 SQLite WAL 队列与 FTS5 派生索引；JSON episode、candidate 和 active card 仍是可审计事实源，索引缺失时会从 active JSON 重建。

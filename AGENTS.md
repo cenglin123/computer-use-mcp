@@ -20,25 +20,7 @@
 
 ## 更新 MCP 服务器
 
-项目提供两种更新方式，agent 接手时无需反复询问用户：
-
-- **手动更新**：使用 `python -m computer_use.mcp_server`，由用户/Agent 在需要时执行 `git pull` + `pip install -e .` + 重载 MCP 客户端。适合想完全控制更新时机或网络不稳定的场景。
-- **自动更新**：使用 `python -m computer_use.mcp_server_auto`，每次启动时检查上游是否有新 commit，有新提交则自动拉取、重装并同步 SKILL；失败时按指数退避最多重试 5 次，仍失败则回退到当前已安装的 server 版本。每次结果（成功/失败/跳过、尝试次数、错误信息）写入 `~/.computer-use/auto_update.json`，可用 MCP 工具 `get_auto_update_status` 或直接读该文件确认上次更新状态。类似 `chrome-devtools-mcp` 的 `npx -y ...@latest` 模式。
-
-OpenCode 配置示例（自动更新）：
-
-```json
-"computer-use": {
-  "command": [
-    "D:\\\\project\\\\computer-use-mcp\\\\.venv\\\\Scripts\\\\python.exe",
-    "-m", "computer_use.mcp_server_auto"
-  ],
-  "enabled": true,
-  "type": "local"
-}
-```
-
-agent 收到"更新 MCP 工具"请求时，先检查当前 OpenCode 配置使用的是哪个入口；若已是 `mcp_server_auto`，只需重载 MCP 客户端即可触发更新。若用户希望切换模式，展示上述配置并说明差异后协助修改。
+分手动（`python -m computer_use.mcp_server`）与自动（`python -m computer_use.mcp_server_auto`）两种入口；runbook、OpenCode 配置示例与模式切换指导见 [docs/deployment.md](docs/deployment.md)。自动更新结果写入 `~/.computer-use/auto_update.json`，可用 MCP 工具 `get_auto_update_status` 查询。
 
 ## 信息导航
 
@@ -56,7 +38,7 @@ agent 收到"更新 MCP 工具"请求时，先检查当前 OpenCode 配置使用
 ## 项目记忆
 
 - **用户**：中文交互；偏好先规划再执行，重要任务走 converge 评审；关注工具执行效率与安全性。
-- **项目上下文**：Windows GUI 自动化 MCP；`pyautogui`+可选`uiautomation`；无OCR；截图只返路径；默认状态根`~/.computer-use/`；可选自动复盘记忆默认关闭。
+- **项目上下文**：Windows GUI 自动化 MCP；`pyautogui`+可选`uiautomation`；无OCR；截图只返路径；默认状态根`~/.computer-use/`；可选自动复盘记忆默认关闭；文档维护管线 `python scripts/maintain.py`。
 - **关键教训**：视觉/UIA/Shell优先；自绘界面回退视觉；等待优先事件工具；长任务用`batch`；MCP只做键鼠宏和观察；运行时白名单分层；隐私文件不推送；超大型计划走ultraverge；中断按证据闭合度裁决；记忆外发从固定统计白名单重建，仓库导出需人工改写与隐私确认；候选区分同义、模糊和矛盾并保留人工晋升审计链；**Git 自动更新检测应判断本地是否严格落后上游**（`git rev-list HEAD..@{u}` 非空才更新）。
 - **详细记忆**：[.agents/memory/MEMORY.md](.agents/memory/MEMORY.md)
 
@@ -73,6 +55,16 @@ agent 收到"更新 MCP 工具"请求时，先检查当前 OpenCode 配置使用
 3. 上述步骤完成前，**禁止执行写操作、禁止做出有副作用的判断**
 
 > compact 后 Agent 丢失大量上下文，必须先恢复关键状态。
+
+### 任务前记忆检索
+
+除非任务非常简单明确，开始实质性工作前必须先检索记忆系统获取参考——git log / CHANGELOG / `.agents/memory/` 都是记忆系统的一部分：
+
+1. `git log --oneline -15` 和/或 `python scripts/changelog.py recent` — 近期变更脉络
+2. 读取 [.agents/memory/MEMORY.md](.agents/memory/MEMORY.md) — 过往经验、教训与用户画像
+3. 命中相关记忆文件时按需深入阅读
+
+唯一豁免：任务非常简单明确时可跳过；此外，用户当次明确表示不需要时也可豁免。compact 恢复场景先执行「Compact 恢复」，本检索并入其第 2 步一并完成。
 
 ### 硬约束（不可违反）
 
@@ -139,7 +131,34 @@ agent 收到"更新 MCP 工具"请求时，先检查当前 OpenCode 配置使用
 
 **定期审计**
 
-9. 每 ~20 次任务或每月，运行 `python scripts/audit.py check` 做机械检查。发现 `[DEAD]` / `[DRIFT]` / `[UNDOC]` / `[ORPHAN]` / `[BROKEN]` 项时，读取 [docs/audit-checklist.md](docs/audit-checklist.md) 逐项裁决。
+9. 每 ~20 次任务或每月，运行 `python scripts/maintain.py`（重建记忆索引 + `audit.py`/`agent_links.py` 机械检查 + 记忆活性报告 + 近期脉络摘要）。发现 `[DEAD]` / `[DRIFT]` / `[UNDOC]` / `[ORPHAN]` / `[BROKEN]` 项时，读取 [docs/audit-checklist.md](docs/audit-checklist.md) 逐项裁决。
+
+### docs/ 文件的治理规则
+
+> 以下规则定义 docs/ 下每个文件的存在条件、合并条件和创建/删除原则。这些是 Agent 必须遵守的硬约束。
+
+**存在条件**：
+- 每个 docs/ 知识型文件的存在条件是它能回答一个 AGENTS.md 无法承载的"为什么"问题。
+- 不存在条件则不创建。条件消散则合并或删除。
+- 具体判断由 Agent 在任务上下文中决定，不预编码枚举条件。
+- 状态/日志类运营文件（如 `docs/CURRENT.md`、`docs/audit-log.md`）不受"为什么"判据约束，其存在由对应工作流定义。
+
+**合并条件**（何时并入 AGENTS.md）：
+- 当文件内容足够短，内联不会明显增加 AGENTS.md 的认知负担，且 AGENTS.md 行数未超过 200 行/600 词（本项目校准口径，见 `scripts/audit.py` line_budget 检查）时，内联优于独立文件。
+- 当文件的唯一读者是 Agent 且信息在每次对话中都应可见时，应内联。
+- 批量合并前评估 AGENTS.md 是否会超出行/词上限，若会则保留并简化指针。
+
+**创建原则**：
+- 新增前必须说清它解决的具体问题（Occam）。
+- 优先用 AGENTS.md 已有段落或现有 docs/ 文件容纳信息；仅在现有结构无法容纳时才新建。
+- 不预编码创建条件的枚举规则（Bitter Lesson）。
+
+**删除原则**：
+- 内容已迁移到其他文件且无残留引用 → 直接删除。
+- 内容过时且 git log 可追溯 → 删除，不保留弃用标注。
+- 信息已自然融入 AGENTS.md → 删除，并在 AGENTS.md 指针段中移除对应行。
+
+**自免声明**：本条治理规则不评估自身——治理规则的修订走正常的计划/审批流程，不通过自动化自应用触发删除/合并判定。
 
 ## 完工检查清单
 
@@ -151,4 +170,4 @@ agent 收到"更新 MCP 工具"请求时，先检查当前 OpenCode 配置使用
 - [ ] **CHANGELOG**：是否值得记录？如是，用 `python scripts/changelog.py add ...` 插入到当天日期节。
 - [ ] **同步一致性**：本文件若被编辑，运行 `python scripts/agent_links.py check`；不一致时用 `python scripts/agent_links.py repair` 修复。
 - [ ] **跳过条件**：纯格式修改、注释修改、同一会话内已记录的变更，可跳过文档更新（验证不可跳过）。
-- [ ] **记忆自检**：本次对话是否产生值得沉淀的记忆（用户偏好、项目上下文、可复用教训）？如是，更新 `.agents/memory/` 对应文件并同步 AGENTS.md「项目记忆」内联摘要。
+- [ ] **记忆自检**：本次对话是否产生值得沉淀的记忆（用户偏好、项目上下文、可复用教训）？如是，更新 `.agents/memory/` 对应文件并同步 AGENTS.md「项目记忆」内联摘要；MEMORY.md 索引段由 `python scripts/maintain.py` 维护，无需手改。

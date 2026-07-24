@@ -377,8 +377,12 @@ def _check_line_budget() -> list[dict[str, Any]]:
     text = _read(p)
     line_count = len(text.splitlines())
     word_count = len(text.split())
+    # 预算口径说明：上游模板默认 200 行 / 400 词，按英文密度设定。
+    # 本项目 AGENTS.md 为中文，len(text.split()) 把整句中文算作 1 词，
+    # 口径失准（上游中文模板自身即 789 词）。经用户确认，本项目预算
+    # 校准为 200 行 / 600 词，行数约束不变。
     lines_ok = line_count <= 200
-    words_ok = word_count <= 400
+    words_ok = word_count <= 600
     if lines_ok and words_ok:
         status = "ok"
     elif not lines_ok or not words_ok:
@@ -556,11 +560,11 @@ def _format_text(results: list[dict[str, Any]], verbose: bool = False) -> str:
                 lines_out.append("[MISS  ] AGENTS.md not found")
             elif r["status"] == "warn":
                 lines_out.append(
-                    f"[WARN   ] AGENTS.md: {r['lines']} lines / {r['words']} words (limit 200/400)"
+                    f"[WARN   ] AGENTS.md: {r['lines']} lines / {r['words']} words (limit 200/600)"
                 )
             else:
                 lines_out.append(
-                    f"[OK    ] AGENTS.md: {r['lines']} lines / {r['words']} words (limit 200/400)"
+                    f"[OK    ] AGENTS.md: {r['lines']} lines / {r['words']} words (limit 200/600)"
                 )
         elif kind == "sync":
             if r["status"] == "broken":
