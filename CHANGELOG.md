@@ -13,6 +13,12 @@
 #### 变更内容
 - 簿记异步化：record_step/complete_trace/finish_task 经新增 bookkeep 模块（单后台线程+保序队列）移出事件循环热路径，每次工具调用省 ~20ms；establish 保持同步（崩溃归属证据）；manifest/review/retry 读取前 flush_pending（非停止版，验收审计 #P1 修复）。UIA-first：SKILL.md 新增 UIA-First Loop 节（文本树观察+uid 动作为首选，截图为兜底/验收），Standard Loop/Fast Path 改为反向引用。composite/snapshot 4 处 duration=0.2 硬编码统一为 None 透传。全程 ocsr 执行（3 flash worker + 2 判断档评审），验收：576 pytest 全绿 + 验收审计修订后通过 + 真实桌面演示。计划：docs/plans/completed/20260724-uia-first-and-async-bookkeep.md。
 
+### docs: 采用 ocsr_dispatch.py 派发驱动器
+
+#### 变更内容
+- ocsr 派发驱动器已落地为 ocsr skill 权威实现（~/.agents/skills/ocsr/scripts/ocsr_dispatch.py，自 vault 迁移并去耦合）；vault 侧同名脚本瘦身为适配层。今后 ocsr 派发一律走驱动器 dispatch --watch，不手写 launcher/观察器。记忆第 25 条与 AGENTS.md 内联摘要同步。
+
+
 ---
 
 ## 2026-07-24
