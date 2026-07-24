@@ -70,7 +70,7 @@ def _candidates_for_text(text: str) -> list[dict[str, Any]]:
 def click_by_uid(
     uid: str,
     snapshot: dict[str, Any],
-    duration: float = 0.2,
+    duration: float | None = None,
     button: str = "left",
 ) -> dict[str, Any]:
     """Click the control with ``uid`` inside the provided snapshot.
@@ -87,7 +87,7 @@ def click_by_text(
     text: str,
     match: str = "contains",
     scope: str = "foreground",
-    duration: float = 0.2,
+    duration: float | None = None,
     button: str = "left",
 ) -> dict[str, Any]:
     """Find a control by displayed text and click it.
@@ -138,7 +138,7 @@ def click_by_text(
 def open_menu(
     path: list[str],
     interval: float = DEFAULT_MENU_INTERVAL,
-    duration: float = 0.2,
+    duration: float | None = None,
     button: str = "left",
 ) -> dict[str, Any]:
     """Click through a menu path using UIA names.

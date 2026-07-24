@@ -191,6 +191,12 @@ def run_task_plan(
         except Exception as exc:
             logger.warning("final state capture failed: %s", exc)
 
+    # Bookkeeping writes are async — flush so the report and response see a
+    # complete trace (run_task_plan's contract includes the trace + report).
+    from computer_use import bookkeep as bookkeep_module
+
+    bookkeep_module.flush_pending()
+
     report_path = trace_module.generate_report(trace_id, goal=goal, final_state_path=final_state_path)
 
     top_level_error_kind = None
@@ -237,6 +243,9 @@ def retry_step(
     Returns:
         Dict with the replayed result(s).
     """
+    from computer_use import bookkeep as bookkeep_module
+
+    bookkeep_module.flush_pending()
     records = trace_module.read_trace(trace_id)
     if not records:
         return {"error": "trace_not_found", "trace_id": trace_id}

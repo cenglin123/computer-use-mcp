@@ -33,6 +33,9 @@ def review_task(trace_id: str, detail: bool = False) -> dict[str, Any]:
     Persisted traces are sanitized at write time, and review sanitizes again so
     older or manually written trace files do not leak sensitive values.
     """
+    from computer_use import bookkeep as bookkeep_module
+
+    bookkeep_module.flush_pending()
     records = trace_module.read_trace(trace_id)
     if not records:
         return {"error": "trace_not_found", "trace_id": trace_id}

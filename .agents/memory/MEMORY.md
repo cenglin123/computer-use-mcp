@@ -54,7 +54,8 @@
 20. **中断按证据闭合度裁决**：用户为逃离死循环而中断时，只有已形成 `trial/result/verification/conclusion` 闭环的局部片段适合成为失败经验。裸中断和 standalone 不进入长期记忆；候选至少由两个不同 episode 的一致证据晋升，冲突证据先标记 contested 并停止注入。
 21. **记忆外发用白名单重建，不靠自由文本脱敏**：路径和敏感 key 的递归脱敏不能证明 goal/summary/segment 安全；远程评估只从空对象构造固定统计字段，仓库导出默认只给占位符，人工改写并显式确认隐私后才能落盘。候选去重需区分同义、模糊和矛盾，且保留人工晋升与撤回审计链。
 22. **Git 自动更新检测应判断本地是否严格落后**：比较 `HEAD` 与 `@{u}` 是否相等不够，会误判本地领先为需要更新。正确做法是用 `git rev-list HEAD..@{u}` 检查上游是否有本地没有的 commit；只有上游严格领先时才执行 `git pull` + `pip install -e .`，避免覆盖未推送的本地提交。
-23. **性能瓶颈在 agent 回合而非工具执行**：SAP 案例实测 17 分钟任务中工具执行仅 ~15s（97% 是 agent gap）。第一梯队优化已于 2026-07-24 落地（计划 `docs/plans/completed/20260724-input-and-uia-latency.md`）：输入人为延迟下调（PAUSE 0.02 / move 0.1 / interval 0.005，`input.*` 可回退）、UIA 窗口查找与敏感检查 Win32 化（wait_for_window 命中 1804ms→0.7ms）、UIA 遍历 COM 容错。剩余方向：agent 回合数压缩（UIA-first 文本树观察 + uid 动作）、簿记 IO 异步化。验证输入类改动时注意：中文 IME 激活会截获按键造成"丢键"假象，须切英文模式再测。
+23. **性能瓶颈在 agent 回合而非工具执行**：SAP 案例实测 17 分钟任务中工具执行仅 ~15s（97% 是 agent gap）。两个梯队已于 2026-07-24 落地：第一梯队（`docs/plans/completed/20260724-input-and-uia-latency.md`）输入延迟下调 + UIA Win32 化（wait_for_window 命中 1804ms→0.7ms）；第二梯队（`docs/plans/completed/20260724-uia-first-and-async-bookkeep.md`）簿记异步化（热路径省 ~20ms/调用）+ SKILL UIA-First Loop 引导。验证输入类改动时注意：中文 IME 激活会截获按键造成"丢键"假象，须切英文模式再测。
+24. **ocsr 全程执行可行但复验环节不能省**（对照组结论）：3 个 flash 执行档 worker 均一次交付，但出现测试视野盲区（只跑自己模块的测试，漏掉 test_runner 回归）与契约回归（trace_path 因异步化变 None）；orchestrator 复跑全量测试 + 独立验收审计两轮捕获全部问题。另一个教训：flush 类工具函数要区分"flush 并继续"与"flush 并停止"两种语义并分别命名（本项目中误用 shutdown 版导致线程反复销毁重建，被验收审计抓出）。
 
 ## 参考文件
 

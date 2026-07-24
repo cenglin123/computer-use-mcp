@@ -284,7 +284,7 @@ def get_ui_snapshot(
 def click_by_uid(
     uid: str,
     snapshot: dict[str, Any],
-    duration: float = 0.2,
+    duration: float | None = None,
     button: str = "left",
 ) -> dict[str, Any]:
     """Click the control identified by ``uid`` in ``snapshot``.

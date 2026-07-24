@@ -154,6 +154,46 @@ def test_open_menu_stops_on_missing_item(monkeypatch) -> None:
     assert len(click_calls) == 1
 
 
+def test_click_by_uid_default_duration_is_none(monkeypatch) -> None:
+    calls: list = []
+
+    def fake_click_by_uid(uid, snap, duration=None, button="left"):
+        calls.append(duration)
+        return {"clicked": True, "uid": uid}
+
+    import computer_use.snapshot as snapshot_module
+    monkeypatch.setattr(snapshot_module, "click_by_uid", fake_click_by_uid)
+
+    result = composite_mod.click_by_uid("abc", {"controls": []})
+    assert result["clicked"] is True
+    assert calls == [None]
+
+
+def test_click_by_text_default_duration_is_none(monkeypatch) -> None:
+    click_calls: list = []
+
+    monkeypatch.setattr(composite_mod, "find_control", lambda **kwargs: _make_control_result("OK"))
+    monkeypatch.setattr(composite_mod, "click", lambda x, y, duration, button: click_calls.append(duration))
+
+    result = composite_mod.click_by_text("OK")
+    assert result["clicked"] is True
+    assert result["duration"] is None
+    assert click_calls == [None]
+
+
+def test_open_menu_default_duration_is_none(monkeypatch) -> None:
+    click_calls: list = []
+
+    monkeypatch.setattr(composite_mod, "find_control", lambda **kwargs: _make_control_result(kwargs["name"]))
+    monkeypatch.setattr(composite_mod, "click", lambda x, y, duration, button: click_calls.append(duration))
+    monkeypatch.setattr(composite_mod, "time", SimpleNamespace(sleep=lambda d: None))
+
+    result = composite_mod.open_menu(["File", "Save"])
+    assert result["opened"] is True
+    assert result["duration"] is None
+    assert click_calls == [None, None]
+
+
 def test_fill_form_fills_all_fields(monkeypatch) -> None:
     find_calls = []
     click_calls = []

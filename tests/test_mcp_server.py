@@ -34,6 +34,31 @@ def _patch_trace_dir(tmp_path, monkeypatch):
 
     del runner_module
     monkeypatch.setattr(trace_module, "trace_dir", lambda: tmp_path)
+    yield
+    from computer_use.bookkeep import _reset_for_testing
+
+    _reset_for_testing()
+
+
+def _sync_tool_call(name: str, args: dict, *, _call_tool: object = None) -> str:
+    """Call a tool and flush the bookkeeper so trace state is immediately visible."""
+    from computer_use.bookkeep import flush_bookkeeping
+    from computer_use.mcp_server import _call_tool as _ct
+
+    result = _ct(name, args)
+    flush_bookkeeping()
+    return result
+
+
+def _sync_handle_tool_call(name: str, args: dict) -> str:
+    """Handle a tool call and flush the bookkeeper so task/trace state is visible."""
+    import computer_use.mcp_server as server_module
+
+    result = server_module._handle_tool_call(name, args)
+    from computer_use.bookkeep import flush_bookkeeping
+
+    flush_bookkeeping()
+    return result
 
 
 def test_tools_listed() -> None:
@@ -526,11 +551,10 @@ def test_batch_returns_invalid_tool_with_candidates():
 
 
 def test_invalid_tool_is_recorded_with_dedicated_error_kind():
-    import computer_use.mcp_server as server
     import computer_use.trace as trace_module
 
     result = json.loads(
-        server._call_tool(
+        _sync_tool_call(
             "batch",
             {"actions": [{"tool": "computer-use_press_keey", "args": {}}]},
         )
@@ -542,10 +566,10 @@ def test_invalid_tool_is_recorded_with_dedicated_error_kind():
 
 
 def test_batch_response_exposes_authoritative_failure_summary():
-    import computer_use.mcp_server as server
+    import computer_use.trace as trace_module
 
     result = json.loads(
-        server._call_tool(
+        _sync_tool_call(
             "batch",
             {"actions": [{"tool": "bad_tool", "args": {}}]},
         )
@@ -559,7 +583,8 @@ def test_batch_response_exposes_authoritative_failure_summary():
     assert result["artifacts"]["screenshots"] == []
     assert result["artifacts"]["snapshots"] == []
     assert result["artifacts"]["report"] is None
-    assert result["trace_path"] is not None
+    # trace_path is populated before bookkeep flush — use the on-disk manifest
+    assert trace_module.artifact_manifest(result["trace_id"])["trace_path"] is not None
 
 
 def test_start_task_tool_dispatches_task_session(tmp_path, monkeypatch):
@@ -661,8 +686,8 @@ def test_explicit_task_groups_multiple_top_level_calls(tmp_path, monkeypatch):
     monkeypatch.setattr(server.time, "sleep", lambda duration: None)
     task_id = json.loads(_call_tool("start_task", {"goal": "group"}))["task_id"]
 
-    first = json.loads(server._handle_tool_call("sleep", {"duration": 0, "task_id": task_id}))
-    second = json.loads(server._handle_tool_call("sleep", {"duration": 0, "task_id": task_id}))
+    first = json.loads(_sync_handle_tool_call("sleep", {"duration": 0, "task_id": task_id}))
+    second = json.loads(_sync_handle_tool_call("sleep", {"duration": 0, "task_id": task_id}))
 
     task = task_session.get_task(task_id)
     assert first["task_id"] == task_id
@@ -673,13 +698,11 @@ def test_explicit_task_groups_multiple_top_level_calls(tmp_path, monkeypatch):
 
 
 def test_missing_task_id_creates_closed_standalone_task(tmp_path, monkeypatch):
-    import computer_use.mcp_server as server
     import computer_use.task_session as task_session
 
     monkeypatch.setattr(task_session, "task_dir", lambda: tmp_path / "tasks")
-    monkeypatch.setattr(server.time, "sleep", lambda duration: None)
 
-    data = json.loads(server._handle_tool_call("sleep", {"duration": 0}))
+    data = json.loads(_sync_handle_tool_call("sleep", {"duration": 0}))
     task = task_session.get_task(data["task_id"])
 
     assert task["mode"] == "standalone"
@@ -744,13 +767,11 @@ def test_top_level_tool_without_task_id_is_rejected_when_active_explicit_task_ex
 def test_top_level_tool_without_task_id_still_creates_standalone_when_no_active_task(
     tmp_path, monkeypatch
 ):
-    import computer_use.mcp_server as server
     import computer_use.task_session as task_session
 
     monkeypatch.setattr(task_session, "task_dir", lambda: tmp_path / "tasks")
-    monkeypatch.setattr(server.time, "sleep", lambda duration: None)
 
-    data = json.loads(server._handle_tool_call("sleep", {"duration": 0}))
+    data = json.loads(_sync_handle_tool_call("sleep", {"duration": 0}))
 
     task = task_session.get_task(data["task_id"])
     assert task["mode"] == "standalone"
@@ -795,14 +816,12 @@ def test_task_management_tools_do_not_require_task_id_guard(
 
 
 def test_batch_registers_only_top_level_trace_for_task(tmp_path, monkeypatch):
-    import computer_use.mcp_server as server
     import computer_use.task_session as task_session
 
     monkeypatch.setattr(task_session, "task_dir", lambda: tmp_path / "tasks")
-    monkeypatch.setattr(server.time, "sleep", lambda duration: None)
 
     data = json.loads(
-        server._handle_tool_call(
+        _sync_handle_tool_call(
             "batch",
             {
                 "actions": [
@@ -1413,6 +1432,7 @@ def test_launch_app_tool_dispatch(monkeypatch) -> None:
 
 def test_batch_tool_runs_actions(monkeypatch) -> None:
     import computer_use.mcp_server as server
+    import computer_use.trace as trace_module
 
     def fake_call_tool(name, args, trace_context=None):
         if name == "screenshot":
@@ -1431,6 +1451,9 @@ def test_batch_tool_runs_actions(monkeypatch) -> None:
             "final_screenshot": True,
         },
     )
+    from computer_use.bookkeep import flush_bookkeeping
+
+    flush_bookkeeping()
     data = json.loads(result)
     assert data["failed_index"] is None
     assert len(data["results"]) == 2
@@ -1441,7 +1464,8 @@ def test_batch_tool_runs_actions(monkeypatch) -> None:
     assert "timestamp" in data["results"][0]
     assert "timestamp" in data["results"][1]
     assert data["final_screenshot"]["saved_path"] == "C:/shots/final.png"
-    assert data["trace_path"] is not None
+    # trace_path is populated before bookkeep flush — check on-disk manifest
+    assert trace_module.artifact_manifest(data["trace_id"])["trace_path"] is not None
     assert data["artifact_root"].endswith(data["trace_id"])
     assert data["artifacts"] == {
         "screenshots": [],
@@ -2446,13 +2470,11 @@ def test_click_double_click_with_button(monkeypatch) -> None:
 
 
 def test_single_tool_call_records_trace(monkeypatch, tmp_path):
-    import computer_use.mcp_server as server
     import computer_use.trace as trace_module
 
     monkeypatch.setattr(trace_module, "trace_dir", lambda: tmp_path)
-    monkeypatch.setattr(server.time, "sleep", lambda d: None)
 
-    result = _call_tool("sleep", {"duration": 0.1})
+    result = _sync_tool_call("sleep", {"duration": 0.1})
     data = json.loads(result)
     assert data["slept"] is True
 
@@ -2469,13 +2491,11 @@ def test_single_tool_call_records_trace(monkeypatch, tmp_path):
 
 
 def test_batch_records_substeps_with_shared_trace_id(monkeypatch, tmp_path):
-    import computer_use.mcp_server as server
     import computer_use.trace as trace_module
 
     monkeypatch.setattr(trace_module, "trace_dir", lambda: tmp_path)
-    monkeypatch.setattr(server.time, "sleep", lambda d: None)
 
-    result = _call_tool(
+    result = _sync_tool_call(
         "batch",
         {
             "actions": [
@@ -2644,7 +2664,7 @@ def test_composite_error_sets_error_kind_in_trace(monkeypatch, tmp_path):
         lambda *a, **k: {"error": "ui_not_found", "text": "Missing"},
     )
 
-    result = _call_tool("click_by_text", {"text": "Missing"})
+    result = _sync_tool_call("click_by_text", {"text": "Missing"})
     data = json.loads(result)
     assert data["error"] == "ui_not_found"
 
@@ -2687,6 +2707,10 @@ def test_batch_substeps_namespaced_under_run_task_plan(monkeypatch, tmp_path):
         capture_screenshots=False,
     )
 
+    from computer_use.bookkeep import flush_bookkeeping
+
+    flush_bookkeeping()
+
     assert result["trace_id"] == "task-batch"
     records = trace_module.read_trace("task-batch")
     indices = [r["step_index"] for r in records]
@@ -2695,14 +2719,12 @@ def test_batch_substeps_namespaced_under_run_task_plan(monkeypatch, tmp_path):
 
 
 def test_mcp_run_task_plan_uses_single_trace(monkeypatch, tmp_path):
-    import computer_use.mcp_server as server
     import computer_use.trace as trace_module
 
     monkeypatch.setattr(trace_module, "trace_dir", lambda: tmp_path)
-    monkeypatch.setattr(server.time, "sleep", lambda duration: None)
 
     data = json.loads(
-        _call_tool(
+        _sync_tool_call(
             "run_task_plan",
             {
                 "steps": [{"tool": "sleep", "args": {"duration": 0}}],
@@ -2999,7 +3021,7 @@ def test_fail_safe_returns_structured_error_and_trace(
         ),
     )
 
-    data = json.loads(_call_tool("click", {"x": 10, "y": 10}))
+    data = json.loads(_sync_tool_call("click", {"x": 10, "y": 10}))
 
     assert data["error"] == "fail_safe"
     trace_id = next(path.parent.name for path in tmp_path.rglob("trace.jsonl"))

@@ -453,6 +453,27 @@ def test_click_by_uid_uses_live_target_metadata(monkeypatch) -> None:
     assert click_calls == []
 
 
+def test_click_by_uid_default_duration_is_none(monkeypatch, _fake_tree) -> None:
+    _stub_process_name(monkeypatch)
+    snapshot_mod.uia = MagicMock()
+    snapshot_mod.uia.GetForegroundControl.return_value = _fake_tree
+    monkeypatch.setattr(snapshot_mod.pyautogui, "position", lambda: (0, 0))
+
+    snapshot = snapshot_mod.get_ui_snapshot()
+    target = next(c for c in snapshot["controls"] if c["name"] == "OK")
+
+    click_calls = []
+    monkeypatch.setattr(
+        snapshot_mod,
+        "click",
+        lambda x, y, duration, button: click_calls.append((x, y, duration, button)),
+    )
+
+    result = snapshot_mod.click_by_uid(target["uid"], snapshot)
+    assert result["duration"] is None
+    assert click_calls == [(45, 30, None, "left")]
+
+
 def test_click_by_uid_stale() -> None:
     result = snapshot_mod.click_by_uid("no-such-uid", {"controls": []})
     assert result == {"error": "stale_uid"}
@@ -475,7 +496,7 @@ def test_click_by_uid_uses_defaults(monkeypatch, _fake_tree) -> None:
     )
 
     snapshot_mod.click_by_uid(target["uid"], snapshot)
-    assert click_calls == [(45, 30, 0.2, "left")]
+    assert click_calls == [(45, 30, None, "left")]
 
 
 class TestAnnotateRegion:

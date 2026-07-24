@@ -70,6 +70,7 @@ from computer_use.ui_automation import (
     wait_for_control,
     wait_for_window,
 )
+from computer_use import bookkeep as bookkeep_module
 from computer_use import trace as trace_module
 from computer_use.tool_contract import (
     BATCH_ACTION_TOOL_NAMES,
@@ -240,6 +241,10 @@ def _is_coordinate_validation_error(exc: ValueError) -> bool:
 
 def _attach_trace_manifest(data: dict[str, Any], trace_id: str) -> dict[str, Any]:
     """Derive response trace paths and artifacts from the flat trace manifest."""
+    # Bookkeeping writes are async; the manifest must reflect the just-recorded
+    # trace (batch / run_task_plan / review_task responses include trace_path).
+    # flush_pending keeps the background thread alive (unlike flush_bookkeeping).
+    bookkeep_module.flush_pending()
     data_trace_id = data.get("trace_id")
     target_trace_id = data_trace_id if isinstance(data_trace_id, str) else trace_id
     manifest = trace_module.artifact_manifest(target_trace_id)
@@ -409,7 +414,7 @@ def _call_tool(
         )
         if name not in _TASK_CONTEXT_EXCLUDED_TOOLS and not task_runner_owns_trace:
             try:
-                trace_module.record_step(
+                bookkeep_module.submit_record_step(
                     trace_id=trace_id,
                     step_index=step_index,
                     tool=name,
@@ -1642,8 +1647,6 @@ def _complete_context_trace(
     result_text: str | None = None,
     error: Exception | None = None,
 ) -> None:
-    from computer_use import task_session
-
     status = "failed"
     if error is None and result_text is not None:
         try:
@@ -1652,7 +1655,9 @@ def _complete_context_trace(
             data = result_text
         status = "failed" if _failure_for_result(data) is not None else "succeeded"
     try:
-        task_session.complete_trace(context.task_id, context.trace_id, status=status)
+        bookkeep_module.submit_complete_trace(
+            context.task_id, context.trace_id, status=status
+        )
     except Exception as exc:
         logging.warning("task trace completion failed: %s", exc)
 
@@ -1660,10 +1665,9 @@ def _complete_context_trace(
 def _finish_standalone_context(context: ExecutionContext) -> None:
     if not context.is_standalone:
         return
-    from computer_use import task_session
 
     try:
-        task_session.finish_task(context.task_id)
+        bookkeep_module.submit_finish_task(context.task_id)
     except Exception as exc:
         logging.warning("standalone task finish failed: %s", exc)
 
@@ -1925,6 +1929,7 @@ async def serve() -> None:
             except TimeoutError:
                 memory_task.cancel()
                 await asyncio.gather(memory_task, return_exceptions=True)
+        bookkeep_module.flush_bookkeeping()
 
 
 def main() -> None:
