@@ -107,10 +107,13 @@ are sane; do not tune settings during install unless the user asks.
 environment variance — adapt, but verify.
 
 1. Identify which MCP client the user runs (Claude Code, Claude Desktop,
-   OpenCode, Codex, other). Ask if ambiguous.
+   OpenCode, Codex, TRAE, other). Ask if ambiguous.
 2. Locate its MCP config file. Known locations and working examples for
-   OpenCode / Codex / Claude Code / generic are in [README.md](README.md)
+   OpenCode / Codex / Claude Code / TRAE / generic are in [README.md](README.md)
    → "Register with an MCP Client". Use those examples verbatim where they match.
+   - TRAE config file: `~\AppData\Roaming\TRAE SOLO CN\User\mcp.json`
+     (TRAE Work) or `~\AppData\Roaming\Trae CN\User\mcp.json` (TRAE IDE).
+     Format is identical to Claude Code (`mcpServers` top-level key).
 3. Semantics that must hold regardless of client syntax:
    - `command` = **absolute path** to `<checkout>\.venv\Scripts\python.exe`
      (JSON requires escaped backslashes: `C:\\...`).

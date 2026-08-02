@@ -61,6 +61,21 @@ args = ["-m", "computer_use.mcp_server"]
 }
 ```
 
+**TRAE** (`~\AppData\Roaming\TRAE SOLO CN\User\mcp.json` for TRAE Work, or `~\AppData\Roaming\Trae CN\User\mcp.json` for TRAE IDE):
+```json
+{
+  "mcpServers": {
+    "computer-use": {
+      "command": "C:\\path\\to\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "computer_use.mcp_server"],
+      "env": { "PYTHONUTF8": "1" }
+    }
+  }
+}
+```
+You can also add it via the UI: **Settings → MCP → Add → Manually add**, then paste the JSON above.
+TRAE also supports project-level MCP via `.trae/mcp.json` in the project root (enable it under **Settings → MCP → Enable project-level MCP**).
+
 **Generic MCP client:**
 ```json
 {
