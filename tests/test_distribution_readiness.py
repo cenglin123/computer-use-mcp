@@ -43,17 +43,42 @@ def test_examples_do_not_hardcode_kimi_as_only_client() -> None:
 
 
 def test_skill_copies_are_identical() -> None:
-    """The canonical SKILL.md and its .agents distribution copy must not drift."""
+    """The canonical skill directory and its .agents distribution copy must not drift.
+
+    The skill is split into SKILL.md (entry + index) plus topic reference
+    files; every markdown file must stay byte-identical across both copies.
+    """
     import hashlib
 
-    source = Path("skills/computer-use/SKILL.md")
-    dist = Path(".agents/skills/computer-use/SKILL.md")
-    assert source.exists(), source
-    assert dist.exists(), dist
-    assert (
-        hashlib.sha256(source.read_bytes()).hexdigest()
-        == hashlib.sha256(dist.read_bytes()).hexdigest()
-    ), "skills/computer-use/SKILL.md and .agents copy have drifted; run: Copy-Item skills/computer-use/SKILL.md .agents/skills/computer-use/SKILL.md"
+    source_dir = Path("skills/computer-use")
+    dist_dir = Path(".agents/skills/computer-use")
+    source_files = sorted(p.name for p in source_dir.glob("*.md"))
+    dist_files = sorted(p.name for p in dist_dir.glob("*.md"))
+    assert "SKILL.md" in source_files, source_dir / "SKILL.md"
+    assert source_files == dist_files, (
+        f"skill markdown file sets differ: {source_files} vs {dist_files}; "
+        "sync with: Copy-Item skills/computer-use/*.md .agents/skills/computer-use/ -Force"
+    )
+    for name in source_files:
+        assert (
+            hashlib.sha256((source_dir / name).read_bytes()).hexdigest()
+            == hashlib.sha256((dist_dir / name).read_bytes()).hexdigest()
+        ), (
+            f"skills/computer-use/{name} and .agents copy have drifted; "
+            f"run: Copy-Item skills/computer-use/{name} .agents/skills/computer-use/{name} -Force"
+        )
+
+
+def test_skill_index_links_resolve() -> None:
+    """Every relative markdown link in the main SKILL.md must point to an existing file."""
+    import re
+
+    for skill_dir in (Path("skills/computer-use"), Path(".agents/skills/computer-use")):
+        content = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+        for target in re.findall(r"\[[^\]]+\]\(([^)#]+)\)", content):
+            if target.startswith(("http://", "https://")):
+                continue
+            assert (skill_dir / target).exists(), f"broken link in {skill_dir}/SKILL.md: {target}"
 
 
 def test_opencode_config_example_uses_environment_not_env() -> None:

@@ -6,6 +6,15 @@
 - 当前工作状态写在 docs/CURRENT.md；CHANGELOG 只记录历史变更。
 -->
 
+## 2026-08-04
+
+### docs: SKILL.md 按主题拆分为入口索引 + 6 个引用文件
+
+#### 变更内容
+- 主 SKILL.md 从 298 行精简为 37 行（入口+索引），细节按主题拆为 tool-reference/examples/workflows/safety/context-budget/failure-and-reports 六个同级引用文件，agent 按需加载以降低初始上下文开销。sync_global_skill.py 与 deployment.md 安装步骤改为整目录复制，保证全局安装后相对链接可跳转；test_skill_copies_are_identical 扩展为全目录漂移检测，新增 test_skill_index_links_resolve 校验索引链接。迁移影响：安装/同步 SKILL 时必须复制整个 skills/computer-use/ 目录而非单文件。
+
+---
+
 ## 2026-07-25
 
 ### perf: 第二梯队——簿记 IO 异步化 + UIA-first 工作流引导 + duration 硬编码统一

@@ -117,7 +117,7 @@
 
 **核心理念：只记代码里读不出来的东西。** 目录结构、函数签名、参数默认值不写入文档。
 
-1. 设计决策写入 [docs/overview.md](docs/overview.md)；MCP 工具约定更新 [docs/api.md](docs/api.md)；部署或环境约束更新 [docs/deployment.md](docs/deployment.md)；环境陷阱写入 [docs/pitfalls.md](docs/pitfalls.md)；Skill 使用指导更新 [skills/computer-use/SKILL.md](skills/computer-use/SKILL.md) 后同步到 `.agents/skills/computer-use/SKILL.md`（`test_skill_copies_are_identical` 自动检测漂移）。
+1. 设计决策写入 [docs/overview.md](docs/overview.md)；MCP 工具约定更新 [docs/api.md](docs/api.md)；部署或环境约束更新 [docs/deployment.md](docs/deployment.md)；环境陷阱写入 [docs/pitfalls.md](docs/pitfalls.md)；Skill 使用指导更新 `skills/computer-use/` 目录（主 `SKILL.md` 入口索引 + 6 个主题引用文件）后整目录同步到 `.agents/skills/computer-use/`（`test_skill_copies_are_identical` 自动检测漂移）。
 2. 先更新对应 `docs/*.md`，再写 [CHANGELOG.md](CHANGELOG.md)。CHANGELOG 只记变更摘要。
 3. 单个文档接近 300 行时按主题拆分，并在 [STRUCTURE.md](STRUCTURE.md) 补索引。
 4. 需要走"复杂任务闭环"的任务，先在 `docs/plans/active/` 落盘计划，实施完成后移到 `docs/plans/completed/`。单会话小任务不必建计划。

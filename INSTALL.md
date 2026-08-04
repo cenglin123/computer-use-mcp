@@ -14,8 +14,9 @@ Two artifacts, delivered through two different channels:
 
 1. **The MCP server** (`computer-use`) — a Python process your MCP client launches
    over stdio. Lives in a git checkout + virtualenv.
-2. **The Computer Use SKILL** (`skills/computer-use/SKILL.md`) — an operating
-   discipline document that agent frameworks auto-load from the user-global skills
+2. **The Computer Use SKILL** (`skills/computer-use/`) — an operating
+   discipline document set (main `SKILL.md` entry/index plus topic reference
+   files) that agent frameworks auto-load from the user-global skills
    directory (`~/.agents/skills/`, optionally `~/.claude/skills/`). Without it,
    agents can still call the tools but miss the usage discipline (task sessions,
    crop-first observation, wait-over-sleep, etc.).
@@ -153,9 +154,12 @@ before touching the client config again.
 .\.venv\Scripts\python.exe scripts\sync_global_skill.py
 ```
 
-This copies `skills/computer-use/SKILL.md` to `~/.agents/skills/computer-use/`
+This copies every markdown file in `skills/computer-use/` (main `SKILL.md`
+plus its topic reference files) to `~/.agents/skills/computer-use/`
 (always) and refreshes `~/.claude/skills/computer-use/` **only if it already
-exists**. If the user runs Claude Code and wants the skill there, get their
+exists**. The whole directory must travel together — `SKILL.md` links to the
+reference files relatively. If the user runs Claude Code and wants the skill
+there, get their
 explicit consent, then create the directory and re-run the script.
 
 Copies, not symlinks — frameworks rewrite files delete-then-write, which breaks
@@ -163,7 +167,7 @@ symlinks. Re-run this script after every update (step 7 includes it).
 
 **Verify**:
 ```powershell
-.\.venv\Scripts\python.exe -c "import hashlib,pathlib; a=pathlib.Path('skills/computer-use/SKILL.md').read_bytes(); b=(pathlib.Path.home()/'.agents/skills/computer-use/SKILL.md').read_bytes(); print('skill ok' if hashlib.sha256(a).digest()==hashlib.sha256(b).digest() else 'skill MISMATCH')"
+.\.venv\Scripts\python.exe -c "import hashlib,pathlib; src=pathlib.Path('skills/computer-use'); dst=pathlib.Path.home()/'.agents/skills/computer-use'; files=sorted(p.name for p in src.glob('*.md')); ok=files and all((dst/f).exists() and hashlib.sha256((src/f).read_bytes()).digest()==hashlib.sha256((dst/f).read_bytes()).digest() for f in files); print('skill ok' if ok else 'skill MISMATCH')"
 ```
 Success criterion: prints `skill ok`.
 

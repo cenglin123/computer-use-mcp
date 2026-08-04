@@ -9,7 +9,7 @@
 | MCP 工具约定 | [docs/api.md](docs/api.md) |
 | 部署与配置 | [docs/deployment.md](docs/deployment.md) |
 | Agent 使用指南 | [docs/agent-usage.md](docs/agent-usage.md) |
-| Computer Use Skill | [skills/computer-use/SKILL.md](skills/computer-use/SKILL.md)（源文件；`.agents/skills/computer-use/SKILL.md` 是分发副本，测试保证不漂移）|
+| Computer Use Skill | [skills/computer-use/](skills/computer-use/SKILL.md)（主 `SKILL.md` 入口索引 + 6 个主题引用文件；`.agents/skills/computer-use/` 是分发副本，整目录同步，测试保证不漂移）|
 | 客户端配置示例 | [.agents/examples/clients/agent-prompt.md](.agents/examples/clients/agent-prompt.md) |
 | 已知环境陷阱 | [docs/pitfalls.md](docs/pitfalls.md) |
 | 运行时权限白名单设计 | [docs/plans/completed/runtime-permission-whitelist.md](docs/plans/completed/runtime-permission-whitelist.md) |

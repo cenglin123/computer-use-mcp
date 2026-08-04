@@ -148,7 +148,7 @@ Expected: `doctor` returns JSON with `status: ok`, smoke test returns `status: o
 | **Launch** | `launch_app`, `activate_window` |
 | **Security** | `add_command_whitelist`, `add_window_exception` |
 
-For the full tool reference with every parameter and description, load the `computer_use_guidance` MCP prompt or read [skills/computer-use/SKILL.md](skills/computer-use/SKILL.md).
+For the full tool reference with every parameter and description, load the `computer_use_guidance` MCP prompt or read [skills/computer-use/tool-reference.md](skills/computer-use/tool-reference.md) (the main [SKILL.md](skills/computer-use/SKILL.md) is an entry point with an index of topic files).
 
 ---
 

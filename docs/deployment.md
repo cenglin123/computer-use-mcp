@@ -28,15 +28,15 @@
 
 支持 `.agents/skills/` 约定的框架（如 codex、opencode）会**按 `SKILL.md` 顶部 frontmatter 的 `description` 自动发现并加载**用户全局 skills 目录下的技能。把本 MCP 的 SKILL 装到用户全局目录后，装好 MCP 的 agent 在**任意工作目录**都能拿到正确的 Computer Use 使用纪律，无需每次手动 `load skill`。**执行 MCP 安装的 agent 应在配置 server 的同时完成这一步。**
 
-- **权威源文件**：仓库内 `skills/computer-use/SKILL.md`（`.agents/skills/computer-use/SKILL.md` 是项目内同步副本，内容逐字一致，二者皆可作为源）。
-- **目标位置**：`C:\Users\<用户名>\.agents\skills\computer-use\SKILL.md`（即 `~/.agents/skills/computer-use/SKILL.md`）。
+- **权威源目录**：仓库内 `skills/computer-use/`（`.agents/skills/computer-use/` 是项目内同步副本，内容逐字一致，二者皆可作为源）。SKILL 已拆分为主 `SKILL.md`（入口+索引）加 6 个主题引用文件，**必须整目录复制**，否则主文件中的相对链接失效。
+- **目标位置**：`C:\Users\<用户名>\.agents\skills\computer-use\`（即 `~/.agents/skills/computer-use/`）。
 
 用**复制**安装（Windows PowerShell）：
 
 ```powershell
 $dest = "$env:USERPROFILE\.agents\skills\computer-use"
 New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item "<仓库根目录>\skills\computer-use\SKILL.md" "$dest\SKILL.md" -Force
+Copy-Item "<仓库根目录>\skills\computer-use\*.md" $dest -Force
 ```
 
 SKILL 更新后**重新同步**（从仓库本地开发时，一条命令同步到 `~/.agents`，存在则一并同步 `~/.claude`）：
