@@ -13,6 +13,12 @@
 #### 变更内容
 - 主 SKILL.md 从 298 行精简为 37 行（入口+索引），细节按主题拆为 tool-reference/examples/workflows/safety/context-budget/failure-and-reports 六个同级引用文件，agent 按需加载以降低初始上下文开销。sync_global_skill.py 与 deployment.md 安装步骤改为整目录复制，保证全局安装后相对链接可跳转；test_skill_copies_are_identical 扩展为全目录漂移检测，新增 test_skill_index_links_resolve 校验索引链接。迁移影响：安装/同步 SKILL 时必须复制整个 skills/computer-use/ 目录而非单文件。
 
+### release: v0.1.1
+
+#### 变更内容
+- 发布 v0.1.1：涵盖 v0.1.0 以来的自动更新 MCP 包装器（mcp_server_auto + get_auto_update_status）、两轮性能优化（输入延迟、UIA Win32 化、簿记异步化、UIA-first 引导）、SKILL.md 主题拆分（入口索引 + 6 个引用文件，整目录分发）及文档体系对齐。
+
+
 ---
 
 ## 2026-07-25
