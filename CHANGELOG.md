@@ -19,6 +19,15 @@
 #### 迁移影响
 - 依赖下限从 mcp>=1.0.0 提到 mcp>=1.3.0（instructions 参数自 1.3.0 引入，1.2.1 的 Server.__init__ 仅接受 name/version）。修改 SERVER_INSTRUCTIONS 后需重启 MCP server 才生效，因为 instructions 只在握手时下发一次。编辑 skills/computer-use/ 后除同步 .agents/ 副本外，还须运行 python scripts/sync_global_skill.py 同步全局副本，否则框架按全局 description 自动发现时读到的仍是旧版。
 
+### release: v0.2.0
+
+#### 变更内容
+- 发布 v0.2.0：浏览器任务路由规则前移到会先进上下文的位置（MCP initialize 的 instructions 字段、工具描述、Skill description、分发提示词入口），agent 在网页任务上会路由到 Playwright / Chrome DevTools MCP，而非 computer-use 的截图流；浏览器自身 UI（原生菜单、扩展弹窗、系统另存为对话框）仍由 computer-use 承担。同批含 auto-update 的 git 超时与重试预算收紧、MCP SDK 每请求 INFO 日志静默。
+
+#### 迁移影响
+- 依赖下限从 mcp>=1.0.0 提到 mcp>=1.3.0,<2.0.0（instructions 参数自 1.3.0 引入）。升级后需重启 MCP 客户端，instructions 只在握手时下发一次。编辑 skills/computer-use/ 后除同步 .agents/ 副本外，还须运行 python scripts/sync_global_skill.py。
+
+
 ---
 
 ## 2026-08-18
