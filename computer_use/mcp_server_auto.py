@@ -29,13 +29,18 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 #: How long to wait for network-bound git operations before giving up.
-GIT_TIMEOUT = 30
+#: NOTE: MCP clients typically enforce a startup handshake timeout (opencode
+#: defaults to 30s). GIT_TIMEOUT * MAX_UPDATE_ATTEMPTS + backoff must stay
+#: well below that, otherwise a stalled fetch kills the whole server startup.
+GIT_TIMEOUT = 10
 
 #: How long to wait for pip install before giving up (can be slow on slow networks).
 PIP_TIMEOUT = 120
 
 #: How many times the whole update check is attempted before giving up.
-MAX_UPDATE_ATTEMPTS = 5
+#: Kept low on purpose: the update check blocks the MCP initialize handshake,
+#: so failing fast and starting the existing server is always preferable.
+MAX_UPDATE_ATTEMPTS = 2
 
 #: Backoff between attempts: base * 2**(attempt-1), capped at RETRY_BACKOFF_MAX.
 RETRY_BACKOFF_BASE = 1.0

@@ -64,19 +64,25 @@ def test_attempt_update_once_raises_when_no_upstream_tracking(tmp_path):
 
 
 def test_update_with_retries_succeeds_after_failures(tmp_path):
+    """Fail on every attempt but the last, then succeed.
+
+    Parameterized on MAX_UPDATE_ATTEMPTS so tuning the retry budget (it is
+    bounded by the MCP client's handshake timeout) does not break this test.
+    """
+    attempts = auto.MAX_UPDATE_ATTEMPTS
     status_file = tmp_path / "auto_update.json"
     with patch("computer_use.mcp_server_auto._status_path", return_value=status_file):
         with patch(
             "computer_use.mcp_server_auto._attempt_update_once",
-            side_effect=[RuntimeError("boom"), RuntimeError("boom"), "updated"],
+            side_effect=[RuntimeError("boom")] * (attempts - 1) + ["updated"],
         ) as mock_attempt:
             with patch("computer_use.mcp_server_auto.time.sleep") as mock_sleep:
                 auto._update_with_retries()
-    assert mock_attempt.call_count == 3
-    assert mock_sleep.call_count == 2
+    assert mock_attempt.call_count == attempts
+    assert mock_sleep.call_count == attempts - 1
     payload = json.loads(status_file.read_text(encoding="utf-8"))
     assert payload["result"] == "updated"
-    assert payload["attempts"] == 3
+    assert payload["attempts"] == attempts
     assert "timestamp" in payload
 
 
@@ -106,7 +112,14 @@ def test_update_with_retries_uses_exponential_backoff(tmp_path):
             with patch("computer_use.mcp_server_auto.time.sleep") as mock_sleep:
                 auto._update_with_retries()
     delays = [call.args[0] for call in mock_sleep.call_args_list]
-    assert delays == [1.0, 2.0, 4.0, 8.0]
+    expected = [
+        min(auto.RETRY_BACKOFF_BASE * (2 ** i), auto.RETRY_BACKOFF_MAX)
+        for i in range(auto.MAX_UPDATE_ATTEMPTS - 1)
+    ]
+    assert delays == expected
+    # Guard the property the literals used to encode: doubling, then capped.
+    assert all(b <= auto.RETRY_BACKOFF_MAX for b in delays)
+    assert delays == sorted(delays)
 
 
 def test_update_with_retries_no_sleep_on_success(tmp_path):

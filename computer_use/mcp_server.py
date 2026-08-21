@@ -105,6 +105,11 @@ def _setup_logging(log_dir: Path | None = None) -> None:
             logging.StreamHandler(sys.stderr),
         ],
     )
+    # The MCP SDK logs a per-request INFO line ("Processing request of type ...")
+    # that clutters the host console (e.g. dsh web) on every tools/list etc.
+    # Keep computer_use's own INFO traces in the log file, but raise the SDK
+    # hierarchy to WARNING so startup output stays clean.
+    logging.getLogger("mcp.server").setLevel(logging.WARNING)
 
 
 _NEXT_ACTION_INVALID_TOOL = (
