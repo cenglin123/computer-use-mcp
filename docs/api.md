@@ -9,6 +9,14 @@
 - 输入类工具只允许主显示器内的非负物理坐标。`core.py` 的最终公共输入原语强制执行该边界，显式坐标和依赖当前光标的输入均不能通过直接调用绕过；MCP/CLI 在此基础上继续执行目标窗口检查。副屏、负坐标和主屏外坐标会被拒绝。
 - **每个工具响应都包含 `timestamp`**（ISO 8601，UTC，毫秒精度），便于复盘时计算各步骤间隔。即使出错，返回的 `{"error": "..."}` 对象也带 `timestamp`。
 
+## Server instructions
+
+server 在 MCP `initialize` 响应的 `instructions` 字段下发路由与边界约定（`guidance.SERVER_INSTRUCTIONS`），宿主通常将其注入系统提示。它是唯一保证早于 agent 选工具就进入上下文的通道，因此只承载三件事：浏览器任务的路由规则、不得用 pyautogui/PowerShell/Win32 绕过工具、以及指向 Skill 与 prompt 的深度指导指针。操作细节不放这里——该字段在每个会话都占上下文，词数上限由测试锁定。
+
+这要求 `mcp>=1.3.0`（该参数自 1.3.0 引入）。修改 `SERVER_INSTRUCTIONS` 后必须重启 server 才能生效，因为 `instructions` 只在握手时下发一次。
+
+**浏览器任务的工具路由约定**：宿主若同时暴露浏览器自动化 MCP，网页层工作（开 URL、读页面、点元素、填表单、传文件、处理 JS 对话框）不由本服务器承担；本服务器只在没有浏览器 MCP、任务依赖用户已登录会话或已装扩展而对方新开独立实例、或目标是网页之外的浏览器自身 UI 时才驱动浏览器。完整规则见 `skills/computer-use/SKILL.md` 的 `## Tool Routing` 节（权威源），设计理由见 [overview.md](overview.md)。
+
 ## MCP prompts
 
 MCP prompts 是分发层指导，用于让客户端安装 server 后直接发现正确使用方式；它不替代工具 schema、安全检查或运行时错误处理。

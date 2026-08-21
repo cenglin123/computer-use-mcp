@@ -6,6 +6,30 @@
 - 当前工作状态写在 docs/CURRENT.md；CHANGELOG 只记录历史变更。
 -->
 
+## 2026-08-21
+
+### feat: 把浏览器任务路由规则前移到会先进上下文的位置
+
+#### 变更内容
+- 实测中 agent 在网页任务上仍选 computer-use 截图流而非 Playwright/Chrome DevTools MCP。原因是这条规则此前只写在 skills/computer-use/SKILL.md 的 Capability Boundary 末条——Skill 是可选加载，且加载时机晚于"用哪个 MCP"的决策。
+- 改为按落点进入上下文的时机分层布置：新增 guidance.SERVER_INSTRUCTIONS 并通过 MCP initialize 的 instructions 字段下发（此前该字段为空，是唯一早于工具选择进上下文的通道）；launch_app / activate_window 的工具描述加分流句；SKILL.md 的 frontmatter description 内联路由结论（不加载正文即生效），正文新增 Tool Routing 节作为规则权威源并删除原重复条款；README、docs/agent-usage.md、.agents/examples/clients/agent-prompt.md 三个分发提示词入口补齐规则。
+- 规则本身补了两条此前缺失的判据：任务依赖用户已登录会话或已装扩展、而浏览器 MCP 会新开独立实例时，仍走 computer-use；网页文件上传与 JS 对话框有浏览器 MCP 的一等公民 API，不要因为看起来像原生对话框就切回截图流。
+- serve() 中的 server 构造提取为 build_server()，使 initialize 选项可在不启动 stdio、不污染进程全局状态的前提下被断言。
+
+#### 迁移影响
+- 依赖下限从 mcp>=1.0.0 提到 mcp>=1.3.0（instructions 参数自 1.3.0 引入，1.2.1 的 Server.__init__ 仅接受 name/version）。修改 SERVER_INSTRUCTIONS 后需重启 MCP server 才生效，因为 instructions 只在握手时下发一次。编辑 skills/computer-use/ 后除同步 .agents/ 副本外，还须运行 python scripts/sync_global_skill.py 同步全局副本，否则框架按全局 description 自动发现时读到的仍是旧版。
+
+---
+
+## 2026-08-18
+
+### chore: 静默 MCP SDK 每请求 INFO 日志
+
+#### 变更内容
+- 在 _setup_logging 中将 mcp.server logger 层级提升至 WARNING，消除 dsh web 等宿主启动时每条请求的 \Processing request of type ...\ INFO 噪音；computer_use 自身 INFO 追踪仍写入日志文件。行为变化：宿主控制台启动输出更干净，日志文件内容不变。
+
+---
+
 ## 2026-08-04
 
 ### docs: SKILL.md 按主题拆分为入口索引 + 6 个引用文件

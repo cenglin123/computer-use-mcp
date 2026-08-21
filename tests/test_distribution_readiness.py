@@ -81,6 +81,32 @@ def test_skill_index_links_resolve() -> None:
             assert (skill_dir / target).exists(), f"broken link in {skill_dir}/SKILL.md: {target}"
 
 
+def test_skill_description_routes_browser_work() -> None:
+    """The frontmatter description sits in the host's skill list without the body
+    being loaded, so it must carry the routing decision itself."""
+    import re
+
+    for skill_dir in (Path("skills/computer-use"), Path(".agents/skills/computer-use")):
+        content = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+        frontmatter = re.match(r"---\n(.*?)\n---", content, re.S)
+        assert frontmatter, f"missing frontmatter in {skill_dir}/SKILL.md"
+        description = frontmatter.group(1)
+        assert "browser" in description.lower(), skill_dir
+        assert "Playwright" in description, skill_dir
+
+
+def test_distribution_prompt_entrypoints_carry_browser_routing() -> None:
+    """Clients that support neither skills nor MCP prompts only get these files."""
+    for path in [
+        Path("README.md"),
+        Path("docs/agent-usage.md"),
+        Path(".agents/examples/clients/agent-prompt.md"),
+    ]:
+        content = path.read_text(encoding="utf-8")
+        assert "browser" in content.lower(), path
+        assert "Playwright" in content or "Chrome DevTools" in content, path
+
+
 def test_opencode_config_example_uses_environment_not_env() -> None:
     """Regression: README OpenCode example must use 'environment' per McpLocalConfig schema."""
     readme = Path("README.md").read_text(encoding="utf-8")

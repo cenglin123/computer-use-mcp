@@ -58,6 +58,10 @@
 24. **ocsr 全程执行可行但复验环节不能省**（对照组结论）：3 个 flash 执行档 worker 均一次交付，但出现测试视野盲区（只跑自己模块的测试，漏掉 test_runner 回归）与契约回归（trace_path 因异步化变 None）；orchestrator 复跑全量测试 + 独立验收审计两轮捕获全部问题。另一个教训：flush 类工具函数要区分"flush 并继续"与"flush 并停止"两种语义并分别命名（本项目中误用 shutdown 版导致线程反复销毁重建，被验收审计抓出）。
 25. **ocsr 派发一律走 `ocsr_dispatch.py` 驱动器，不要手写 launcher/观察器**：权威实现在 ocsr skill 仓库 `~/.agents/skills/ocsr/scripts/ocsr_dispatch.py`（dispatch/selftest/telemetry/summary，含 --watch 看门狗、产物快照比对、--meta 遥测归因；vault 侧同名脚本仅为适配层）。一条 `dispatch --worker <prompt|model|label> --output-dir <dir> --output-pattern <name> --watch` 命令替代三段手写 bash；多 worker 用多个 --worker 自动错峰。账本仅在显式 --ledger-dir 时写入。
 
+26. **给 agent 的规则要按"进入上下文的时机"布置，不是按文档归属**：浏览器路由规则原本只写在 SKILL.md 正文，实测无效——Skill 是可选加载，而"用 computer-use 还是 playwright"的决策发生在读到任务的那一刻，等 SKILL.md 进上下文时路已走错。有效性排序（2026-08-21 实测）：① MCP `initialize` 的 `instructions` 字段（`Server(instructions=...)`，需 `mcp>=1.3.0`，被宿主注入系统提示，早于一切，但改后须重启 server）；② `tools/list` 的工具描述（选工具那一刻，无条件生效，且抉择时两个 server 的工具表同时在场）；③ Skill frontmatter `description`（常驻可用 skill 列表，**不加载正文即生效**）；④ 分发提示词文件（无 skill/prompt 客户端的唯一通道）；⑤ MCP prompt——需客户端主动 `prompts/get`，多数宿主暴露为用户手动触发的命令，**对 agent 自主决策基本不生效**，保留只为文案一致。推论：凡"该用哪个工具"类规则，必须落在 ①②③，落在 ⑤ 等于没写。
+27. **分流规则必须写全例外分支，否则会被读成禁令**：写"浏览器任务用 browser MCP"时，漏掉"没有 browser MCP 时就用 computer-use"这一支，agent 会读成"禁止用 computer-use 做浏览器任务"。同理，复合条件的 **AND** 不能在裁剪版里退化成 OR——本次 SKILL description 把"需要登录态 **且** 对方会新开独立实例"砍成"需要登录态"，在附着型浏览器 MCP 的宿主下会导致纯误判（验收审计 A1 抓出，属计划级缺陷）。多落点表述同一规则时定一个权威源（本例是 SKILL.md 的 `## Tool Routing`），其余为其**子集**，并用测试锁定关键词。
+28. **编辑 `skills/computer-use/` 后有两级同步，漏第二级等于改动白做**：`.agents/skills/computer-use/`（`test_skill_copies_are_identical` 会检测漂移）**和** `python scripts/sync_global_skill.py` → `~/.agents/skills/computer-use/`。后者才是框架按 frontmatter description 自动发现的那一份，而仓库内测试**检测不到它漂移**。`agents/openai.yaml` 的 `default_prompt` 是同类落点（OpenAI 风格框架里等价于 description），且不被 `*.md` 同步脚本覆盖。
+
 ## 参考文件
 
 - 系统设计：[docs/overview.md](../../docs/overview.md)

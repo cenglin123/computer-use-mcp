@@ -39,7 +39,7 @@
 
 - **用户**：中文交互；偏好先规划再执行，重要任务走 converge 评审；关注工具执行效率与安全性。
 - **项目上下文**：Windows GUI 自动化 MCP；`pyautogui`+可选`uiautomation`；无OCR；截图只返路径；默认状态根`~/.computer-use/`；可选自动复盘记忆默认关闭；文档维护管线 `python scripts/maintain.py`。
-- **关键教训**：视觉/UIA/Shell优先；自绘界面回退视觉；等待优先事件工具；长任务用`batch`；MCP只做键鼠宏和观察；运行时白名单分层；隐私文件不推送；超大型计划走ultraverge；中断按证据闭合度裁决；记忆外发从固定统计白名单重建，仓库导出需人工改写与隐私确认；候选区分同义、模糊和矛盾并保留人工晋升审计链；**Git 自动更新检测应判断本地是否严格落后上游**（`git rev-list HEAD..@{u}` 非空才更新）；性能主瓶颈是 agent 回合制（实测 97% agent gap）而非工具执行；UIA 窗口查找/敏感检查已 Win32 化，新增 UIA 枚举须沿用容错回退模式；输入节奏可用 config `input.*` 调节；簿记写已异步化（bookkeep 模块），同步读 trace 前须 `flush_pending`；ocsr 派发走驱动器 `~/.agents/skills/ocsr/scripts/ocsr_dispatch.py dispatch --watch`，不手写 launcher/观察器；ocsr 全程执行可行但 orchestrator 复跑全量测试 + 独立验收审计不能省。
+- **关键教训**：视觉/UIA/Shell优先；自绘界面回退视觉；等待优先事件工具；长任务用`batch`；MCP只做键鼠宏和观察；运行时白名单分层；隐私文件不推送；超大型计划走ultraverge；中断按证据闭合度裁决；记忆外发从固定统计白名单重建，仓库导出需人工改写与隐私确认；候选区分同义、模糊和矛盾并保留人工晋升审计链；**Git 自动更新检测应判断本地是否严格落后上游**（`git rev-list HEAD..@{u}` 非空才更新）；性能主瓶颈是 agent 回合制（实测 97% agent gap）而非工具执行；UIA 窗口查找/敏感检查已 Win32 化，新增 UIA 枚举须沿用容错回退模式；输入节奏可用 config `input.*` 调节；簿记写已异步化（bookkeep 模块），同步读 trace 前须 `flush_pending`；ocsr 派发走驱动器 `~/.agents/skills/ocsr/scripts/ocsr_dispatch.py dispatch --watch`，不手写 launcher/观察器；ocsr 全程执行可行但 orchestrator 复跑全量测试 + 独立验收审计不能省；**给 agent 的规则按"进入上下文的时机"布置**（`initialize` 的 `instructions` > 工具描述 > Skill `description` > 分发提示词 > MCP prompt，最后一档需客户端主动取用、基本不生效）；分流规则必须写全"没有替代工具时仍用本服务器"的例外分支，裁剪版不得把 AND 退化成 OR；编辑 `skills/` 后除 `.agents/` 副本外还须跑 `scripts/sync_global_skill.py`（全局副本才是框架自动发现的那份，仓库测试检测不到它漂移）。
 - **详细记忆**：[.agents/memory/MEMORY.md](.agents/memory/MEMORY.md)
 
 > 每次更新 `.agents/memory/` 后，同步维护本节摘要。

@@ -5,7 +5,9 @@
 
 ## 当前任务
 
-无。
+无。浏览器任务路由提醒已完成并归档（[docs/plans/completed/20260821-browser-mcp-routing-hints.md](plans/completed/20260821-browser-mcp-routing-hints.md)），已在 opencode 实测生效：`instructions` 进入系统提示、浏览器任务路由到 playwright、浏览器原生 UI 任务正确落回 computer-use。
+
+同批收口的既有改动：auto-update 超时与重试预算收紧（适配 MCP 客户端握手超时），配套把 `test_mcp_server_auto` 的两条用例按常量参数化。
 
 **第二阶段 backlog**（未开始，按用户反馈数据决定优先级）：
 

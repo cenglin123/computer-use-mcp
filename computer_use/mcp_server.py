@@ -1861,10 +1861,20 @@ def _apply_input_config() -> None:
     )
 
 
+def build_server() -> Server:
+    """Construct the MCP server object.
+
+    Split out of ``serve()`` so the initialization options — notably the
+    ``instructions`` that hosts inject into the system prompt — can be asserted
+    without starting stdio transport or touching process-global state.
+    """
+    return Server("computer-use", instructions=guidance.SERVER_INSTRUCTIONS)
+
+
 async def serve() -> None:
     _setup_logging()
     _apply_input_config()
-    server = Server("computer-use")
+    server = build_server()
 
     @server.list_tools()
     async def list_tools() -> list[Tool]:

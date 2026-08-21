@@ -12,7 +12,10 @@ dependencies = [
     "mss>=9.0.1",
     "Pillow>=10.0.0",
     "uiautomation>=2.0.20",
-    "mcp>=1.0.0",
+    # Lower bound: 1.3.0 is the first release whose lowlevel Server accepts
+    # `instructions`, which we use to ship routing guidance in the initialize
+    # response. Upper bound: pin out a future major before it can break us.
+    "mcp>=1.3.0,<2.0.0",
     "psutil>=5.9.0",
     "pyyaml>=6.0",
 ]

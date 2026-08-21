@@ -123,6 +123,7 @@ Expected: `doctor` returns JSON with `status: ok`, smoke test returns `status: o
 
 ### What it does NOT do
 
+- Does NOT do DOM-level web automation — when your tools include a browser MCP (Playwright, Chrome DevTools, Puppeteer), route page work there. This server covers the browser's own UI outside the page (native menus, extension popups, OS save-file dialogs), and stands in when no browser MCP is available at all.
 - Does NOT call any model API or perform OCR.
 - Does NOT work on macOS or Linux (Windows only).
 - Does NOT bypass UAC, UIAccess/UIPI, or game anti-cheat protections.
@@ -209,6 +210,7 @@ Prefer `click_on_screenshot(screenshot_path, image_x, image_y)` over raw `click(
 
 The authoritative agent discipline is in [skills/computer-use/SKILL.md](skills/computer-use/SKILL.md). If your client supports MCP prompts, load `computer_use_guidance` instead. Key rules the SKILL enforces:
 
+- Route web page work to a browser MCP (Playwright, Chrome DevTools) when you have one — this server is for the desktop, and for the browser's own UI outside the page.
 - Never scan `~/.computer-use/traces/` to guess task state — use `review_task_session`.
 - Never call `python -m computer_use screenshot` from Bash — it outputs base64 that bloats context.
 - `screenshot` returns `saved_path`, not base64 (except `include_image=true` opt-in).

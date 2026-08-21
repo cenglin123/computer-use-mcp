@@ -54,6 +54,13 @@ _CONTEXT_BUDGET = """Context budget rules (model-agnostic):
 - When a single tool response takes more than 60 seconds, or when consecutive tool outputs are cumulatively large (multiple PNG reads, truncated desktop JSON), stop visual iteration, summarize current state, and start a new session or ask the user to confirm continuing.
 """
 
+_TOOL_ROUTING = """Tool routing — check this before opening or driving a browser:
+- If your available tools include a browser automation MCP (Playwright, Chrome DevTools, Puppeteer, BrowserTools), route web page work there: opening URLs, reading page content, clicking page elements, filling web forms, uploading files, handling JS dialogs. Those tools act on the DOM and are faster and more reliable than screenshot-driven mouse input. File inputs and JS alert/confirm/prompt have first-class browser-MCP APIs — do not fall back to screenshots just because they look like native dialogs.
+- Drive a browser from computer-use only when one of these holds: (a) no browser automation MCP is available; (b) the task needs the user's existing signed-in session or installed extensions, and the available browser MCP would open a separate browser instance; (c) the target is the browser's own UI outside the web page — native menus, extension popups, print preview, profile switching, or the operating system's save-file dialog on download.
+- Case (b) requires knowing whether your browser MCP attaches to the user's running browser or starts its own. Playwright-style servers usually launch a fresh profile (no cookies, no extensions); CDP-style servers can attach to the browser the user is already running, but many also launch their own by default — check the server's own description rather than assuming. When the task depends on being logged in, prefer an attaching server, and fall back to computer-use only if none is available.
+- Switching over mid-task is still worth it. If you already opened a browser through computer-use and then notice a browser MCP is available, switch instead of continuing a screenshot loop.
+"""
+
 _SAFETY = """Safety rules:
 - Treat mouse and keyboard tools as real user input.
 - Stop and re-observe after safety_block, fail_safe, timeout, ui_not_found, or invalid_tool.
@@ -69,7 +76,7 @@ PROMPTS: tuple[GuidancePrompt, ...] = (
             "Full guidance for safely operating Windows GUI applications "
             "through Computer Use MCP."
         ),
-        text=f"{_CORE_BOUNDARY}\n{_STANDARD_LOOP}\n{_COORDINATE_VERIFY}\n{_COORDINATE_SAFETY}\n{_CONTEXT_BUDGET}\n{_SAFETY}",
+        text=f"{_CORE_BOUNDARY}\n{_TOOL_ROUTING}\n{_STANDARD_LOOP}\n{_COORDINATE_VERIFY}\n{_COORDINATE_SAFETY}\n{_CONTEXT_BUDGET}\n{_SAFETY}",
     ),
     GuidancePrompt(
         name="computer_use_visual_task",
@@ -78,7 +85,7 @@ PROMPTS: tuple[GuidancePrompt, ...] = (
             "Screenshot-based Windows GUI task guidance. Use when "
             "performing visual GUI operations."
         ),
-        text=f"{_CORE_BOUNDARY}\n{_STANDARD_LOOP}\n{_COORDINATE_VERIFY}\n{_COORDINATE_SAFETY}\n{_CONTEXT_BUDGET}",
+        text=f"{_CORE_BOUNDARY}\n{_TOOL_ROUTING}\n{_STANDARD_LOOP}\n{_COORDINATE_VERIFY}\n{_COORDINATE_SAFETY}\n{_CONTEXT_BUDGET}",
     ),
     GuidancePrompt(
         name="computer_use_text_only_limits",
@@ -102,6 +109,23 @@ PROMPTS: tuple[GuidancePrompt, ...] = (
         text=_SAFETY,
     ),
 )
+
+#: Sent to clients in the MCP ``initialize`` response, which hosts typically
+#: inject into the system prompt. This is the only guidance channel guaranteed
+#: to be in context *before* the agent picks a tool, so it carries the routing
+#: rule that has to win against a browser-specific MCP. Keep it short: it costs
+#: context in every session, and the operating details belong in the skill and
+#: the prompts below. A word budget is enforced by tests.
+SERVER_INSTRUCTIONS: str = """Computer Use MCP drives the real Windows desktop: screenshots, UI Automation, and physical mouse/keyboard input.
+
+Browser tasks: if your available tools include a browser automation MCP (Playwright, Chrome DevTools, Puppeteer, BrowserTools), route web page work there - opening URLs, reading page content, clicking page elements, filling web forms, uploading files, handling JS dialogs. Those tools act on the DOM and are faster and more reliable than screenshot-driven mouse input. Drive a browser from computer-use only when no such tool is available, when the task needs the user's existing signed-in session or extensions and the browser MCP would open a separate instance, or for the browser's own UI outside the web page: native menus, extension popups, print preview, profile switching, OS save-file dialogs.
+
+Do not substitute ad-hoc pyautogui scripts, PowerShell, or Win32 calls for this server's tools; they bypass the safety checks.
+
+For the full operating loop, load the `computer-use` skill, or the MCP prompt `computer_use_guidance` on clients without skill support."""
+
+#: Guard against unbounded growth of SERVER_INSTRUCTIONS (see its docstring).
+SERVER_INSTRUCTIONS_WORD_BUDGET: int = 175
 
 MODEL_CAPABILITY_WARNING: str = (
     "After screenshot saves a PNG, read the saved file to see the screen. "

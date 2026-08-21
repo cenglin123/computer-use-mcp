@@ -386,7 +386,7 @@ TOOLS: list[Tool] = [
     ),
     Tool(
         name="activate_window",
-        description="Bring an existing window whose title contains the given name to the foreground. Use this to focus a target application that is running but backgrounded or minimized, instead of shell scripts or Win32 calls. One-shot lookup + activate (no polling); call wait_for_window first if the window may not exist yet. Refuses to activate the agent's own host window (self_activation_blocked) and sensitive processes (blocked). A window on another virtual desktop may report activation_unconfirmed. Returns activated plus name, process_name, rect, or a reason on failure.",
+        description="Bring an existing window whose title contains the given name to the foreground. Use this to focus a target application that is running but backgrounded or minimized, instead of shell scripts or Win32 calls. One-shot lookup + activate (no polling); call wait_for_window first if the window may not exist yet. Refuses to activate the agent's own host window (self_activation_blocked) and sensitive processes (blocked). A window on another virtual desktop may report activation_unconfirmed. Returns activated plus name, process_name, rect, or a reason on failure. If the window being focused is a browser and your available tools include a browser automation MCP, prefer that MCP for page-level work. Switching over mid-task is still worth it - do not continue a screenshot loop just because the browser is already open.",
         inputSchema={
             "type": "object",
             "properties": {"name": {"type": "string"}},
@@ -395,7 +395,7 @@ TOOLS: list[Tool] = [
     ),
     Tool(
         name="launch_app",
-        description="Launch an application by its Start Menu or Desktop shortcut name.",
+        description="Launch an application by its Start Menu or Desktop shortcut name. Before launching a browser (Chrome, Edge, Firefox), check whether your available tools already include a browser automation MCP (Playwright, Chrome DevTools, Puppeteer); if so, drive the web task there instead. Launch a browser here only when there is none, when the task needs the user's existing signed-in session or extensions and that MCP would open a separate browser instance, or for the browser's own UI outside the web page (menus, extension popups, OS save-file dialogs).",
         inputSchema={
             "type": "object",
             "properties": {"name": {"type": "string"}},
