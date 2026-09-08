@@ -13,6 +13,12 @@
 #### 变更内容
 - 增加 inline 截图的像素中心坐标元数据与映射说明、短期 snapshot_id 的所有权和 live identity 校验、batch 最终 ImageContent 与 reservation 回滚；将真实桌面 smoke 隔离到 tests/manual 并同步 Agent 指导。文档审计中唯一 ORPHAN 为 STRUCTURE 明确允许且被 .gitignore 忽略的本地 recipe，已确认非回归。
 
+### release: v0.3.0
+
+#### 变更内容
+- 发布 v0.3.0：新增 inline 截图坐标元数据与像素中心映射、短期 snapshot_id 句柄及 live identity 校验、batch 最终 ImageContent 和预算回滚；真实桌面 smoke 测试改为显式 manual 套件，Agent 指导与全局 skill 副本同步更新。升级后建议重启 MCP server，使新的 initialize instructions 和工具契约生效。
+
+
 ---
 
 ## 2026-08-21
