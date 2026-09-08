@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import base64
 import logging
+import secrets
+import threading
+import time
 import warnings
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,13 +40,46 @@ _SCOPE_LIMITS = {
 }
 
 
-def _control_handle(control: object) -> int:
+_SNAPSHOT_TTL_SECONDS = 30.0
+_SNAPSHOT_CAPACITY = 64
+_snapshot_lock = threading.Lock()
+_snapshot_registry: dict[str, dict[str, Any]] = {}
+
+
+def _control_handle(control: object) -> int | None:
     """Return the best available native handle for a control."""
     for attr in ("NativeWindowHandle", "Handle", "hwnd"):
         value = getattr(control, attr, None)
         if isinstance(value, int) and value:
             return value
-    return 0
+    return None
+
+
+def _control_process_id(control: object) -> int | None:
+    for attr in ("ProcessId", "process_id", "ProcessID"):
+        value = getattr(control, attr, None)
+        if isinstance(value, int) and value:
+            return value
+    return None
+
+
+def _control_runtime_id(control: object) -> list[int] | None:
+    value = getattr(control, "RuntimeId", None)
+    if callable(value):
+        try:
+            value = value()
+        except Exception:
+            value = None
+    if value is None:
+        getter = getattr(control, "GetRuntimeId", None)
+        if callable(getter):
+            try:
+                value = getter()
+            except Exception:
+                value = None
+    if isinstance(value, (list, tuple)) and all(isinstance(item, int) for item in value):
+        return list(value)
+    return None
 
 
 def _control_bbox(control: object) -> dict[str, int] | None:
@@ -69,9 +105,9 @@ def _control_visible(control: object) -> bool:
     return bool(getattr(control, "Visible", True))
 
 
-def _build_uid(handle: int, path: str) -> str:
+def _build_uid(handle: int | None, path: str) -> str:
     """Encode handle + path into a deterministic, self-contained string."""
-    payload = f"{handle}::{path}".encode("utf-8")
+    payload = f"{handle if handle is not None else 'null'}::{path}".encode("utf-8")
     return base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
 
 
@@ -104,6 +140,8 @@ def _traverse_controls(root: object, scope: str) -> tuple[list[dict[str, Any]], 
             segment = _build_path_segment(control, index)
             path = f"{parent_path.rstrip('/')}/{segment}" if parent_path != "/" else f"/{segment}"
             handle = _control_handle(control)
+            process_id = _control_process_id(control)
+            runtime_id = _control_runtime_id(control)
             center_x = (bbox["left"] + bbox["right"]) // 2
             center_y = (bbox["top"] + bbox["bottom"]) // 2
 
@@ -118,6 +156,11 @@ def _traverse_controls(root: object, scope: str) -> tuple[list[dict[str, Any]], 
                 "enabled": _control_enabled(control),
                 "visible": _control_visible(control),
                 "path": path,
+                "identity": {
+                    "native_handle": handle,
+                    "process_id": process_id,
+                    "runtime_id": runtime_id,
+                },
             })
 
             if len(controls) >= limit:
@@ -170,12 +213,89 @@ def _resolve_snapshot_dir(snapshot_dir: str | None) -> Path:
     return path
 
 
+def _prune_snapshot_registry(now: float | None = None) -> None:
+    now = time.monotonic() if now is None else now
+    expired = [
+        snapshot_id
+        for snapshot_id, entry in _snapshot_registry.items()
+        if now - entry["created_monotonic"] >= _SNAPSHOT_TTL_SECONDS
+    ]
+    for snapshot_id in expired:
+        _snapshot_registry.pop(snapshot_id, None)
+
+
+def _register_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    owner_task_id: str | None,
+    scope: str,
+) -> str:
+    now = time.monotonic()
+    with _snapshot_lock:
+        _prune_snapshot_registry(now)
+        while len(_snapshot_registry) >= _SNAPSHOT_CAPACITY:
+            oldest = min(
+                _snapshot_registry,
+                key=lambda key: _snapshot_registry[key]["last_access"],
+            )
+            _snapshot_registry.pop(oldest, None)
+        snapshot_id = secrets.token_urlsafe(18)
+        while snapshot_id in _snapshot_registry:
+            snapshot_id = secrets.token_urlsafe(18)
+        _snapshot_registry[snapshot_id] = {
+            "snapshot": snapshot,
+            "owner_task_id": owner_task_id,
+            "scope": scope,
+            "created_monotonic": now,
+            "last_access": now,
+        }
+    return snapshot_id
+
+
+def _lookup_snapshot(snapshot_id: str, owner_task_id: str | None) -> dict[str, Any] | None:
+    now = time.monotonic()
+    with _snapshot_lock:
+        _prune_snapshot_registry(now)
+        entry = _snapshot_registry.get(snapshot_id)
+        if entry is None or entry["owner_task_id"] != owner_task_id:
+            return None
+        entry["last_access"] = now
+        return entry
+
+
+def clear_snapshot_registry_for_testing() -> None:
+    """Clear process-local handles for deterministic unit tests."""
+    with _snapshot_lock:
+        _snapshot_registry.clear()
+
+
+def _live_snapshot(scope: str) -> dict[str, Any] | None:
+    if uia is None:
+        return None
+    try:
+        root = uia.GetForegroundControl() if scope == "foreground" else uia.GetRootControl()
+    except Exception:
+        return None
+    if root is None:
+        return None
+    controls, truncated = _traverse_controls(root, scope)
+    return {"scope": scope, "controls": controls, "truncated": truncated}
+
+
+def _identity_of(control: object) -> dict[str, Any]:
+    if not isinstance(control, dict):
+        return {}
+    identity = control.get("identity")
+    return identity if isinstance(identity, dict) else {}
+
+
 def get_ui_snapshot(
     scope: str = "foreground",
     include_screenshot: bool = False,
     save_path: str | None = None,
     snapshot_dir: str | None = None,
     trace_id: str | None = None,
+    owner_task_id: str | None = None,
 ) -> dict[str, Any]:
     """Capture a structured UI Automation tree snapshot.
 
@@ -191,6 +311,8 @@ def get_ui_snapshot(
         trace_id: Optional trace ID. When provided and no explicit screenshot
             destination is set, screenshots are stored under that trace's
             ``screenshots`` artifact directory.
+        owner_task_id: Explicit task owner for the short-lived snapshot handle;
+            ``None`` creates an unbound handle for direct or standalone use.
 
     Returns:
         A dict describing the snapshot, or ``{"error": "uiautomation_not_available"}``.
@@ -248,6 +370,16 @@ def get_ui_snapshot(
         "screenshot_path": None,
     }
 
+    # Register only a successful UIA snapshot. The registry stores the exact
+    # tree used to issue the handle, while the public response exposes the
+    # opaque ID so callers do not have to echo the full tree.
+    snapshot_id = _register_snapshot(
+        result,
+        owner_task_id=owner_task_id,
+        scope=scope,
+    )
+    result["snapshot_id"] = snapshot_id
+
     if include_screenshot:
         monitor = 0
         if scope == "foreground" and root_bbox:
@@ -283,17 +415,97 @@ def get_ui_snapshot(
 
 def click_by_uid(
     uid: str,
-    snapshot: dict[str, Any],
+    snapshot: dict[str, Any] | None = None,
     duration: float | None = None,
     button: str = "left",
+    *,
+    snapshot_id: str | None = None,
+    owner_task_id: str | None = None,
 ) -> dict[str, Any]:
-    """Click the control identified by ``uid`` in ``snapshot``.
+    """Click a control from a legacy snapshot or a registered snapshot handle.
+
+    ``snapshot_id`` is revalidated against a fresh UIA tree before the live
+    bounding box is used. Passing ``snapshot`` keeps the legacy compatibility
+    path and its original safety behavior.
 
     Returns:
         A dict with click details, or ``{"error": "stale_uid"}`` if the UID
         is not present in the snapshot.
     """
-    controls = snapshot.get("controls", [])
+    if snapshot_id is not None:
+        entry = _lookup_snapshot(snapshot_id, owner_task_id)
+        if entry is None:
+            return {"error": "stale_uid", "uid": uid}
+        snapshot = entry["snapshot"]
+        original = next(
+            (
+                control
+                for control in snapshot.get("controls", [])
+                if isinstance(control, dict) and control.get("uid") == uid
+            ),
+            None,
+        )
+        if original is None:
+            return {"error": "stale_uid", "uid": uid}
+        identity = _identity_of(original)
+        if not identity:
+            return {"error": "stale_uid", "uid": uid}
+        live = _live_snapshot(entry["scope"])
+        if live is None:
+            return {"error": "stale_uid", "uid": uid}
+        live_controls = [
+            control for control in live.get("controls", []) if isinstance(control, dict)
+        ]
+        native_handle = identity.get("native_handle")
+        process_id = identity.get("process_id")
+        runtime_id = identity.get("runtime_id")
+        candidates = []
+        if isinstance(native_handle, int):
+            candidates = [
+                control
+                for control in live_controls
+                if _identity_of(control).get("native_handle") == native_handle
+                and _identity_of(control).get("process_id") == process_id
+            ]
+        elif isinstance(runtime_id, list) and runtime_id:
+            candidates = [
+                control
+                for control in live_controls
+                if _identity_of(control).get("runtime_id") == runtime_id
+            ]
+        else:
+            return {"error": "stale_uid", "uid": uid}
+
+        if isinstance(runtime_id, list) and runtime_id:
+            candidates = [
+                control
+                for control in candidates
+                if _identity_of(control).get("runtime_id") == runtime_id
+            ]
+        if len(candidates) != 1:
+            return {"error": "stale_uid", "uid": uid}
+        control = candidates[0]
+        if control.get("uid") != uid:
+            return {"error": "stale_uid", "uid": uid}
+        for key in ("name", "control_type", "class_name", "process_name"):
+            if control.get(key) != original.get(key):
+                return {"error": "stale_uid", "uid": uid}
+        target = control
+    else:
+        if snapshot is None:
+            return {"error": "stale_uid", "uid": uid}
+        target = next(
+            (
+                control
+                for control in snapshot.get("controls", [])
+                if isinstance(control, dict) and control.get("uid") == uid
+            ),
+            None,
+        )
+        if target is None:
+            return {"error": "stale_uid"}
+
+    controls = [target]
     for control in controls:
         if control.get("uid") == uid:
             center = control["center"]

@@ -236,6 +236,32 @@ def _with_ui_not_found_next_action(result: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _get_ui_snapshot_with_owner(
+    snapshot_module: Any,
+    *,
+    scope: str,
+    include_screenshot: bool,
+    trace_id: str | None,
+    owner_task_id: str | None,
+) -> dict[str, Any]:
+    """Call snapshot capture while keeping compatibility with old test hooks."""
+    try:
+        return snapshot_module.get_ui_snapshot(
+            scope,
+            include_screenshot,
+            trace_id=trace_id,
+            owner_task_id=owner_task_id,
+        )
+    except TypeError as exc:
+        if "owner_task_id" not in str(exc):
+            raise
+        return snapshot_module.get_ui_snapshot(
+            scope,
+            include_screenshot,
+            trace_id=trace_id,
+        )
+
+
 def _is_coordinate_validation_error(exc: ValueError) -> bool:
     message = str(exc).lower()
     return any(
@@ -516,10 +542,12 @@ def _dispatch_tool(
         from computer_use import snapshot
         scope = args.get("scope", "foreground")
         include_screenshot = args.get("include_screenshot", False)
-        result = snapshot.get_ui_snapshot(
-            scope,
-            include_screenshot,
+        result = _get_ui_snapshot_with_owner(
+            snapshot,
+            scope=scope,
+            include_screenshot=include_screenshot,
             trace_id=trace_id,
+            owner_task_id=task_id if task_id and not is_standalone else None,
         )
         serialized = json.dumps(result)
         if len(serialized) > MAX_INLINE_SNAPSHOT_CHARS:
@@ -910,12 +938,22 @@ def _dispatch_tool(
     if name == "click_by_uid":
         from computer_use import snapshot
         uid = args["uid"]
+        snapshot_id = args.get("snapshot_id")
         snapshot_arg = args.get("snapshot")
-        if not snapshot_arg:
-            return json.dumps({"error": "snapshot is required for click_by_uid"})
+        if snapshot_id is not None and snapshot_arg is not None:
+            return json.dumps({"error": "snapshot_selector_conflict", "uid": uid})
+        if snapshot_id is None and snapshot_arg is None:
+            return json.dumps({"error": "snapshot_required", "uid": uid})
         duration = args.get("duration", core.DEFAULT_MOVE_DURATION)
         button = args.get("button", "left")
-        result = snapshot.click_by_uid(uid, snapshot_arg, duration=duration, button=button)
+        result = snapshot.click_by_uid(
+            uid,
+            snapshot_arg,
+            duration=duration,
+            button=button,
+            snapshot_id=snapshot_id,
+            owner_task_id=task_id if task_id and not is_standalone else None,
+        )
         if result.get("error") == "stale_uid":
             return json.dumps({"error": "stale_uid", "uid": uid})
         return json.dumps(result)
@@ -1112,6 +1150,7 @@ def _batch_tool(
     actions = args["actions"]
     stop_on_error = args.get("stop_on_error", True)
     final_screenshot = args.get("final_screenshot", False)
+    final_screenshot_include_image = args.get("final_screenshot_include_image", False)
     monitor = args.get("screenshot_monitor", 1)
     trace_id = trace_id or trace_module.generate_trace_id()
     from computer_use.runner import MAX_TASK_STEPS
@@ -1155,13 +1194,23 @@ def _batch_tool(
         tool_args = action.get("args") or {}
         capture_snapshot = action.get("capture_snapshot", False)
         snapshot_ref: Any = None
+        snapshot_id: str | None = None
         if capture_snapshot:
             try:
                 from computer_use import snapshot
-                snapshot_result = snapshot.get_ui_snapshot(scope="foreground", include_screenshot=False)
+                snapshot_result = _get_ui_snapshot_with_owner(
+                    snapshot,
+                    scope="foreground",
+                    include_screenshot=False,
+                    trace_id=trace_id,
+                    owner_task_id=task_id if task_id and not is_standalone else None,
+                )
                 if isinstance(snapshot_result, dict) and "error" in snapshot_result:
                     snapshot_ref = snapshot_result
                 else:
+                    candidate_snapshot_id = snapshot_result.get("snapshot_id")
+                    if isinstance(candidate_snapshot_id, str) and candidate_snapshot_id:
+                        snapshot_id = candidate_snapshot_id
                     snapshot_ref = _save_ui_snapshot(snapshot_result, trace_id)
             except Exception as exc:
                 snapshot_ref = {"error": str(exc)}
@@ -1200,8 +1249,12 @@ def _batch_tool(
         if capture_snapshot and snapshot_ref is not None:
             if isinstance(result_data, dict):
                 result_data["snapshot"] = snapshot_ref
+                if snapshot_id is not None:
+                    result_data["snapshot_id"] = snapshot_id
             else:
                 result_data = {"result": result_data, "snapshot": snapshot_ref}
+                if snapshot_id is not None:
+                    result_data["snapshot_id"] = snapshot_id
 
         step_entry: dict[str, Any] = {
             "index": i,
@@ -1262,6 +1315,17 @@ def _batch_tool(
                 response["final_screenshot"] = screenshot_text
         except Exception as exc:
             response["final_screenshot_error"] = str(exc)
+
+    if (
+        final_screenshot
+        and final_screenshot_include_image
+        and isinstance(response.get("final_screenshot"), dict)
+        and parent_step_index not in (None, 0)
+    ):
+        # Nested run_task_plan batches are JSON-only. The outer MCP call is the
+        # only boundary allowed to attach ImageContent and consume its budget.
+        response["final_screenshot"]["inline_image"] = False
+        response["final_screenshot"]["inline_image_skipped"] = "nested_batch_image_ignored"
 
     return json.dumps(response)
 
@@ -1804,17 +1868,40 @@ async def _screenshot_result_content(result_text: str) -> list[TextContent | Ima
 
     try:
         cfg = load_config()
+        with PILImage.open(path) as source_image:
+            source_width, source_height = source_image.size
         encoded, mime_type = await asyncio.to_thread(_encode_inline_image, path, cfg)
+        inline_width, inline_height = core.inline_image_dimensions(
+            source_width,
+            source_height,
+            cfg["image"]["inline"]["max_width"],
+        )
     except Exception as exc:
         logging.warning("inline screenshot encode failed: %s", exc)
         data["inline_image"] = False
+        data["inline_image_skipped"] = "encoding_failed"
         return [TextContent(type="text", text=json.dumps(data))]
 
+    data.update(
+        {
+            "inline_image_width": inline_width,
+            "inline_image_height": inline_height,
+            "inline_source_width": source_width,
+            "inline_source_height": source_height,
+            "inline_scale_x": source_width / inline_width,
+            "inline_scale_y": source_height / inline_height,
+            "inline_coordinate_space": "inline_image_pixels",
+            "source_coordinate_space": "saved_image_pixels",
+        }
+    )
+
     if len(encoded) > MAX_INLINE_IMAGE_BASE64_BYTES:
+        data["inline_image"] = False
         data["inline_image_skipped"] = "payload_too_large"
         return [TextContent(type="text", text=json.dumps(data))]
 
     task_id = data.get("task_id")
+    reservation_token: str | None = None
     if isinstance(task_id, str) and task_id:
         try:
             from computer_use import task_session
@@ -1842,13 +1929,62 @@ async def _screenshot_result_content(result_text: str) -> list[TextContent | Ima
                 "the MCP server cannot remove images already in host history."
             )
             return [TextContent(type="text", text=json.dumps(data))]
+        reservation_token = reservation.get("token")
 
     data["inline_image"] = True
     data["inline_mime_type"] = mime_type
-    return [
-        TextContent(type="text", text=json.dumps(data)),
-        ImageContent(type="image", data=encoded, mimeType=mime_type),
+    try:
+        content = [
+            TextContent(type="text", text=json.dumps(data)),
+            ImageContent(type="image", data=encoded, mimeType=mime_type),
+        ]
+    except Exception as exc:
+        if reservation_token and isinstance(task_id, str):
+            try:
+                from computer_use import task_session
+
+                task_session.release_inline_image(task_id, reservation_token)
+            except Exception as release_exc:
+                logging.warning("inline screenshot reservation rollback failed: %s", release_exc)
+        logging.warning("inline screenshot response assembly failed: %s", exc)
+        data["inline_image"] = False
+        data["inline_image_skipped"] = "encoding_failed"
+        return [TextContent(type="text", text=json.dumps(data))]
+    return content
+
+
+async def _batch_result_content(
+    result_text: str,
+    *,
+    include_image: bool,
+) -> list[TextContent | ImageContent]:
+    """Attach one ImageContent block to a batch's final screenshot.
+
+    ``_batch_tool`` always returns JSON and saves the final PNG first. This
+    outer formatter performs the single encode and budget reservation, keeping
+    base64 and inline metadata out of the JSON response.
+    """
+    try:
+        data = json.loads(result_text)
+    except (json.JSONDecodeError, TypeError):
+        return [TextContent(type="text", text=result_text)]
+    if not isinstance(data, dict) or not include_image:
+        return [TextContent(type="text", text=result_text)]
+    final = data.get("final_screenshot")
+    if not isinstance(final, dict):
+        return [TextContent(type="text", text=result_text)]
+    final_content = await _screenshot_result_content(json.dumps(final))
+    try:
+        final_data = json.loads(final_content[0].text)
+    except (AttributeError, json.JSONDecodeError):
+        return [TextContent(type="text", text=result_text)]
+    data["final_screenshot"] = final_data
+    response_content: list[TextContent | ImageContent] = [
+        TextContent(type="text", text=json.dumps(data))
     ]
+    if len(final_content) > 1 and isinstance(final_content[1], ImageContent):
+        response_content.append(final_content[1])
+    return response_content
 
 
 def _apply_input_config() -> None:
@@ -1897,6 +2033,12 @@ async def serve() -> None:
         result = _handle_tool_call(name, arguments)
         if name == "screenshot" and (arguments or {}).get("include_image"):
             return await _screenshot_result_content(result)
+        if (
+            name == "batch"
+            and (arguments or {}).get("final_screenshot")
+            and (arguments or {}).get("final_screenshot_include_image")
+        ):
+            return await _batch_result_content(result, include_image=True)
         return [TextContent(type="text", text=result)]
 
     memory_stop = None

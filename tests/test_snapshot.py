@@ -157,12 +157,18 @@ def test_get_ui_snapshot_structure(monkeypatch, _fake_tree) -> None:
     assert root["enabled"] is True
     assert root["visible"] is True
     assert root["path"] == '/Window[0]"Test Window"'
+    assert root["identity"] == {
+        "native_handle": 42,
+        "process_id": 1234,
+        "runtime_id": None,
+    }
 
     button = controls[1]
     assert button["name"] == "OK"
     assert button["control_type"] == "Button"
     assert button["center"] == {"x": 45, "y": 30}
     assert button["path"] == '/Window[0]"Test Window"/Button[0]"OK"'
+    assert button["identity"]["native_handle"] is None
 
     edit = controls[2]
     assert edit["name"] == ""
@@ -477,6 +483,209 @@ def test_click_by_uid_default_duration_is_none(monkeypatch, _fake_tree) -> None:
 def test_click_by_uid_stale() -> None:
     result = snapshot_mod.click_by_uid("no-such-uid", {"controls": []})
     assert result == {"error": "stale_uid"}
+
+
+def test_registered_snapshot_refreshes_live_bbox(monkeypatch) -> None:
+    snapshot_mod.clear_snapshot_registry_for_testing()
+    target = {
+        "uid": "uid-42",
+        "name": "OK",
+        "control_type": "Button",
+        "class_name": "ButtonClass",
+        "process_name": "app.exe",
+        "bbox": {"left": 10, "top": 20, "right": 50, "bottom": 40},
+        "center": {"x": 30, "y": 30},
+        "identity": {"native_handle": 42, "process_id": 1234, "runtime_id": [1, 2]},
+    }
+    original = {"scope": "foreground", "controls": [target]}
+    snapshot_id = snapshot_mod._register_snapshot(
+        original, owner_task_id="task-a", scope="foreground"
+    )
+    live = dict(target)
+    live["bbox"] = {"left": 110, "top": 120, "right": 150, "bottom": 140}
+    live["center"] = {"x": 130, "y": 130}
+    monkeypatch.setattr(snapshot_mod, "_live_snapshot", lambda _scope: {"controls": [live]})
+    calls = []
+    monkeypatch.setattr(
+        snapshot_mod, "click",
+        lambda x, y, duration, button: calls.append((x, y, duration, button)),
+    )
+
+    result = snapshot_mod.click_by_uid(
+        "uid-42", snapshot_id=snapshot_id, owner_task_id="task-a"
+    )
+
+    assert result["clicked"] is True
+    assert (result["x"], result["y"]) == (130, 130)
+    assert calls == [(130, 130, None, "left")]
+
+
+def test_registered_snapshot_rejects_owner_mismatch_and_capacity(monkeypatch) -> None:
+    snapshot_mod.clear_snapshot_registry_for_testing()
+    monkeypatch.setattr(snapshot_mod, "_SNAPSHOT_CAPACITY", 2)
+    first = snapshot_mod._register_snapshot(
+        {"scope": "foreground", "controls": []}, owner_task_id="task-a", scope="foreground"
+    )
+    snapshot_mod._register_snapshot(
+        {"scope": "foreground", "controls": []}, owner_task_id=None, scope="foreground"
+    )
+    snapshot_mod._register_snapshot(
+        {"scope": "foreground", "controls": []}, owner_task_id="task-b", scope="foreground"
+    )
+
+    assert snapshot_mod._lookup_snapshot(first, "task-a") is None
+    assert snapshot_mod._lookup_snapshot(first, None) is None
+
+
+def _registered_control(*, uid: str = "uid-42", identity: dict | None = None, **overrides):
+    control = {
+        "uid": uid,
+        "name": "OK",
+        "control_type": "Button",
+        "class_name": "ButtonClass",
+        "process_name": "app.exe",
+        "bbox": {"left": 10, "top": 20, "right": 50, "bottom": 40},
+        "center": {"x": 30, "y": 30},
+        "identity": identity
+        or {"native_handle": 42, "process_id": 1234, "runtime_id": [1, 2]},
+    }
+    control.update(overrides)
+    return control
+
+
+def test_registered_snapshot_rejects_owner_mismatch(monkeypatch) -> None:
+    snapshot_mod.clear_snapshot_registry_for_testing()
+    snapshot_id = snapshot_mod._register_snapshot(
+        {"scope": "foreground", "controls": [_registered_control()]},
+        owner_task_id="task-a",
+        scope="foreground",
+    )
+
+    assert snapshot_mod._lookup_snapshot(snapshot_id, "task-b") is None
+    assert snapshot_mod._lookup_snapshot(snapshot_id, "task-a") is not None
+
+
+def test_registered_snapshot_expires_after_ttl(monkeypatch) -> None:
+    snapshot_mod.clear_snapshot_registry_for_testing()
+    monotonic = iter((100.0, 130.0, 130.1))
+    monkeypatch.setattr(snapshot_mod.time, "monotonic", lambda: next(monotonic))
+    snapshot_id = snapshot_mod._register_snapshot(
+        {"scope": "foreground", "controls": []},
+        owner_task_id=None,
+        scope="foreground",
+    )
+
+    assert snapshot_mod._lookup_snapshot(snapshot_id, None) is None
+
+
+@pytest.mark.parametrize(
+    "live_controls",
+    [
+        [
+            _registered_control(
+                identity={"native_handle": 42, "process_id": 1234, "runtime_id": [1, 3]}
+            )
+        ],
+        [
+            _registered_control(uid="uid-a"),
+            _registered_control(uid="uid-b"),
+        ],
+        [_registered_control(identity={"native_handle": None, "process_id": 1234, "runtime_id": None})],
+        [_registered_control(identity={"native_handle": None, "process_id": 1234, "runtime_id": [9, 9]})],
+        [_registered_control(name="Changed")],
+    ],
+)
+def test_registered_snapshot_rejects_unstable_or_changed_identity(
+    monkeypatch, live_controls
+) -> None:
+    snapshot_mod.clear_snapshot_registry_for_testing()
+    original = _registered_control()
+    snapshot_id = snapshot_mod._register_snapshot(
+        {"scope": "foreground", "controls": [original]},
+        owner_task_id="task-a",
+        scope="foreground",
+    )
+    monkeypatch.setattr(
+        snapshot_mod, "_live_snapshot", lambda _scope: {"controls": live_controls}
+    )
+    monkeypatch.setattr(
+        snapshot_mod,
+        "inspect_point",
+        lambda *args: SimpleNamespace(process_name="app.exe", class_name="ButtonClass", control_type="Button"),
+    )
+
+    result = snapshot_mod.click_by_uid(
+        original["uid"], snapshot_id=snapshot_id, owner_task_id="task-a"
+    )
+
+    assert result["error"] == "stale_uid"
+
+
+def test_registered_snapshot_uses_unique_runtime_id_without_native_handle(monkeypatch) -> None:
+    snapshot_mod.clear_snapshot_registry_for_testing()
+    original = _registered_control(
+        identity={"native_handle": None, "process_id": None, "runtime_id": [8, 8]}
+    )
+    live = _registered_control(
+        identity={"native_handle": None, "process_id": None, "runtime_id": [8, 8]},
+        bbox={"left": 110, "top": 120, "right": 150, "bottom": 140},
+        center={"x": 130, "y": 130},
+    )
+    snapshot_id = snapshot_mod._register_snapshot(
+        {"scope": "foreground", "controls": [original]},
+        owner_task_id="task-a",
+        scope="foreground",
+    )
+    monkeypatch.setattr(snapshot_mod, "_live_snapshot", lambda _scope: {"controls": [live]})
+    monkeypatch.setattr(
+        snapshot_mod,
+        "inspect_point",
+        lambda *args: SimpleNamespace(process_name="app.exe", class_name="ButtonClass", control_type="Button"),
+    )
+    clicks = []
+    monkeypatch.setattr(
+        snapshot_mod, "click", lambda *args, **kwargs: clicks.append((args, kwargs))
+    )
+
+    result = snapshot_mod.click_by_uid(
+        original["uid"], snapshot_id=snapshot_id, owner_task_id="task-a"
+    )
+
+    assert result["clicked"] is True
+    assert (result["x"], result["y"]) == (130, 130)
+    assert clicks
+
+
+def test_registered_snapshot_still_uses_safety_chain(monkeypatch) -> None:
+    from computer_use.safety import SafetyError
+
+    snapshot_mod.clear_snapshot_registry_for_testing()
+    original = _registered_control()
+    snapshot_id = snapshot_mod._register_snapshot(
+        {"scope": "foreground", "controls": [original]},
+        owner_task_id="task-a",
+        scope="foreground",
+    )
+    monkeypatch.setattr(snapshot_mod, "_live_snapshot", lambda _scope: {"controls": [original]})
+    monkeypatch.setattr(
+        snapshot_mod,
+        "inspect_point",
+        lambda *args: SimpleNamespace(process_name="keepass.exe", class_name="Pane", control_type="Pane"),
+    )
+    monkeypatch.setattr(
+        snapshot_mod,
+        "check_target_window",
+        lambda *args: (_ for _ in ()).throw(SafetyError("sensitive")),
+    )
+    clicks = []
+    monkeypatch.setattr(snapshot_mod, "click", lambda *args, **kwargs: clicks.append(args))
+
+    result = snapshot_mod.click_by_uid(
+        original["uid"], snapshot_id=snapshot_id, owner_task_id="task-a"
+    )
+
+    assert result["error"] == "safety_block"
+    assert clicks == []
 
 
 def test_click_by_uid_uses_defaults(monkeypatch, _fake_tree) -> None:

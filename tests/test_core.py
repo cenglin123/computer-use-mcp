@@ -207,6 +207,59 @@ def test_create_redacted_image() -> None:
     assert img.size == (100, 200)
 
 
+@pytest.mark.parametrize(
+    ("source", "max_width", "expected"),
+    [
+        ((1920, 1080), 800, (800, 450)),
+        ((640, 480), 800, (640, 480)),
+        ((1920, 1080), 0, (1920, 1080)),
+        ((1920, 1080), -1, (1920, 1080)),
+        ((3, 1), 2, (2, 1)),
+    ],
+)
+def test_inline_image_dimensions(source, max_width, expected) -> None:
+    assert core.inline_image_dimensions(*source, max_width) == expected
+
+
+def test_inline_image_dimensions_rejects_invalid_source_dimensions() -> None:
+    with pytest.raises(ValueError, match="positive"):
+        core.inline_image_dimensions(0, 100, 800)
+    with pytest.raises(ValueError, match="positive"):
+        core.inline_image_dimensions(100, -1, 800)
+
+
+@pytest.mark.parametrize(
+    ("point", "expected"),
+    [
+        ((0, 0), (1, 1)),
+        ((799, 449), (1918, 1078)),
+        ((400, 225), (961, 541)),
+        ((-10, -10), (0, 0)),
+        ((900, 700), (1919, 1079)),
+    ],
+)
+def test_map_inline_pixel_to_source_pixel_uses_pixel_centers(point, expected) -> None:
+    assert core.map_inline_pixel_to_source(
+        *point,
+        inline_width=800,
+        inline_height=450,
+        source_width=1920,
+        source_height=1080,
+    ) == expected
+
+
+def test_map_inline_pixel_to_source_pixel_rejects_invalid_dimensions() -> None:
+    with pytest.raises(ValueError, match="positive"):
+        core.map_inline_pixel_to_source(
+            0,
+            0,
+            inline_width=0,
+            inline_height=450,
+            source_width=1920,
+            source_height=1080,
+        )
+
+
 def _fake_coordinate_system() -> core.CoordinateSystem:
     cs = core.CoordinateSystem.__new__(core.CoordinateSystem)
     cs.to_physical = lambda x, y: (x, y)  # type: ignore[method-assign]
@@ -640,3 +693,33 @@ def test_compress_for_inline_tiny_image():
 
     assert mime == "image/jpeg"
     assert len(raw) > 0
+
+
+def test_inline_image_geometry_uses_pixel_centres_and_clamps():
+    assert core.inline_image_dimensions(3840, 2160, 1600) == (1600, 900)
+    assert core.inline_image_dimensions(800, 600, 1600) == (800, 600)
+    assert core.inline_image_dimensions(3840, 2160, 0) == (3840, 2160)
+    assert core.map_inline_pixel_to_source(
+        0,
+        0,
+        inline_width=1600,
+        inline_height=900,
+        source_width=3840,
+        source_height=2160,
+    ) == (1, 1)
+    assert core.map_inline_pixel_to_source(
+        1599,
+        899,
+        inline_width=1600,
+        inline_height=900,
+        source_width=3840,
+        source_height=2160,
+    ) == (3838, 2158)
+    assert core.map_inline_pixel_to_source(
+        -10,
+        9999,
+        inline_width=1600,
+        inline_height=900,
+        source_width=3840,
+        source_height=2160,
+    ) == (0, 2159)

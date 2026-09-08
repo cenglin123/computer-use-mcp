@@ -11,7 +11,7 @@
 | | `crop_screenshot` | `screenshot_path`, `x`, `y`, `width`, `height`, `annotate?`, `annotate_style?` | Zoom into small target, preserves coordinate mapping. Returns `annotated_source_path` (canonical annotated image with cursor crosshair + crop brackets) and `annotation_layers` (structured `cursor` and `crop_region` objects). |
 | **Click (raw)** | `click` | `x`, `y`, `button?`, `double_click?` | Primary-screen physical coordinates only |
 | | `move_to` | `x`, `y` | Move cursor without clicking |
-| | `click_by_uid` | `uid`, `snapshot` | Click a snapshot-identified control |
+| | `click_by_uid` | `uid`, `snapshot_id` (preferred) or legacy `snapshot` | Click a snapshot-identified control with live identity and bbox validation |
 | | `click_by_text` | `text` | Find and click by displayed text |
 | **Input** | `type` | `text` | Type text at current cursor |
 | | `key_combo` | `keys=["ctrl","c"]` | Press key combination |
@@ -21,8 +21,8 @@
 | **Composite** | `open_menu` | `path=["菜单","项"]` | Click through menu items by name |
 | | `fill_form` | `fields=[{name,value}]` | Batch fill input fields |
 | | `scroll_until` | `target_text`, `direction` | Scroll until text appears in UIA |
-| **Batch** | `batch` | `actions=[{tool,args}]`, `stop_on_error?` | Execute multiple tools in one call |
-| | `run_task_plan` | `steps=[{tool,args}]`, `goal?` | Structured multi-step plan with report |
+| **Batch** | `batch` | `actions=[{tool,args}]`, `stop_on_error?`, `final_screenshot_include_image?` | Execute multiple tools; optionally attach one final ImageContent |
+| | `run_task_plan` | `steps=[{tool,args}]`, `goal?` | Structured multi-step plan with report; nested batch ImageContent is ignored |
 | **Task** | `start_task` | `goal` | Begin auditable task, returns `task_id` |
 | | `finish_task` | `task_id`, `summary?`, `cancel?`, structured evidence? | End task and optionally freeze retrospective evidence |
 | | `review_task` | `trace_id`, `detail?` | Trace summary (+ step detail if `detail=true`) |

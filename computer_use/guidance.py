@@ -23,11 +23,16 @@ Do not bypass MCP safety with ad-hoc pyautogui scripts or private implementation
 _STANDARD_LOOP = """Operate with this loop:
 1. Use start_task(goal=...) for auditable user tasks.
 2. Observe: call screenshot(monitor=1), then read the returned saved_path file to see what is on screen. Use get_ui_snapshot or find_control for supplementary structured info.
-3. Prefer UIA/semantic targeting over raw coordinates. If UIA cannot see the target (common for games and custom-drawn UIs), use the screenshot-based click flow.
+3. Prefer UIA/semantic targeting over raw coordinates. For a standard desktop app, use get_ui_snapshot, then click_by_uid(uid=..., snapshot_id=...). If UIA cannot see the target (common for games and custom-drawn UIs), use the screenshot-based click flow.
 4. Use coordinates only after confirming screenshot pixels and monitor bounds.
 5. Use batch for short mechanical sequences.
 6. Verify after each meaningful state change; when using coordinate-based input, take a fresh screenshot and check the red cursor marker to confirm the click landed where intended.
 7. Use review_task_session(task_id) and finish_task(task_id, summary=...) when done.
+"""
+
+_UIA_SNAPSHOT_FLOW = """UIA snapshot handles:
+- get_ui_snapshot returns control uids and a short-lived snapshot_id. Pass that snapshot_id with the uid to click_by_uid; explicit-task handles are task-bound and the server revalidates live identity and bbox before input.
+- The full snapshot argument remains a legacy fallback for clients that cannot keep the handle. Do not pass both selectors. In batch capture_snapshot results, snapshot remains the saved JSON path and snapshot_id is its sibling handle field.
 """
 
 _COORDINATE_VERIFY = """Coordinate pre-click verification (complements the post-click verification in step 6):
@@ -42,6 +47,11 @@ _COORDINATE_SAFETY = """Screenshot-based click flow (preferred for visual GUI ta
 - click_on_screenshot reads the screenshot's capture metadata to map image pixels to screen coordinates, then runs the full safety chain (validate_coordinate, inspect_point, check_target_window).
 - crop_screenshot preserves coordinate metadata so click_on_screenshot still maps back to original screen coordinates.
 - screenshot returns coordinate_space, capture_left, capture_top, and metadata_path alongside saved_path.
+"""
+
+_INLINE_AND_BATCH = """Compressed inline images and batch output:
+- With screenshot(include_image=true), the inline image may be resized/compressed while saved_path remains full resolution. Map inline pixels with source_x=clamp(floor((inline_x+0.5)*inline_scale_x),0,inline_source_width-1) and source_y=clamp(floor((inline_y+0.5)*inline_scale_y),0,inline_source_height-1); inline_image_width/height and inline_source_width/height describe the spaces, and inline_coordinate_space="inline_image_pixels" / source_coordinate_space="saved_image_pixels" identify them. Add capture_left to source_x and capture_top to source_y for screen coordinates. Prefer click_on_screenshot on the saved path when available.
+- A top-level batch with final_screenshot=true and final_screenshot_include_image=true attaches one ImageContent block for the final screenshot. A batch nested in run_task_plan stays JSON-only; its inline-image request is ignored/annotated.
 """
 
 _CONTEXT_BUDGET = """Context budget rules (model-agnostic):
@@ -76,7 +86,7 @@ PROMPTS: tuple[GuidancePrompt, ...] = (
             "Full guidance for safely operating Windows GUI applications "
             "through Computer Use MCP."
         ),
-        text=f"{_CORE_BOUNDARY}\n{_TOOL_ROUTING}\n{_STANDARD_LOOP}\n{_COORDINATE_VERIFY}\n{_COORDINATE_SAFETY}\n{_CONTEXT_BUDGET}\n{_SAFETY}",
+        text=f"{_CORE_BOUNDARY}\n{_TOOL_ROUTING}\n{_STANDARD_LOOP}\n{_UIA_SNAPSHOT_FLOW}\n{_COORDINATE_VERIFY}\n{_COORDINATE_SAFETY}\n{_INLINE_AND_BATCH}\n{_CONTEXT_BUDGET}\n{_SAFETY}",
     ),
     GuidancePrompt(
         name="computer_use_visual_task",
@@ -85,7 +95,7 @@ PROMPTS: tuple[GuidancePrompt, ...] = (
             "Screenshot-based Windows GUI task guidance. Use when "
             "performing visual GUI operations."
         ),
-        text=f"{_CORE_BOUNDARY}\n{_TOOL_ROUTING}\n{_STANDARD_LOOP}\n{_COORDINATE_VERIFY}\n{_COORDINATE_SAFETY}\n{_CONTEXT_BUDGET}",
+        text=f"{_CORE_BOUNDARY}\n{_TOOL_ROUTING}\n{_STANDARD_LOOP}\n{_UIA_SNAPSHOT_FLOW}\n{_COORDINATE_VERIFY}\n{_COORDINATE_SAFETY}\n{_INLINE_AND_BATCH}\n{_CONTEXT_BUDGET}",
     ),
     GuidancePrompt(
         name="computer_use_text_only_limits",

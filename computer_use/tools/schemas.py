@@ -404,16 +404,17 @@ TOOLS: list[Tool] = [
     ),
     Tool(
         name="click_by_uid",
-        description="Click a control identified by its UID from a get_ui_snapshot result. The snapshot must be provided because UIDs are scoped to a single snapshot.",
+        description="Click a control identified by its UID. Provide exactly one of snapshot_id (preferred short-lived server handle) or legacy snapshot; the handler rejects missing or conflicting selectors.",
         inputSchema={
             "type": "object",
             "properties": {
                 "uid": {"type": "string", "description": "Snapshot-scoped UID of the control to click."},
+                "snapshot_id": {"type": "string", "description": "Preferred short-lived snapshot handle returned by get_ui_snapshot."},
                 "snapshot": {"type": "object", "description": "The full snapshot dict returned by get_ui_snapshot."},
                 "duration": {"type": "number", "default": DEFAULT_MOVE_DURATION},
                 "button": {"type": "string", "enum": list(VALID_MOUSE_BUTTONS), "default": "left"},
             },
-            "required": ["uid", "snapshot"],
+            "required": ["uid"],
         },
     ),
     Tool(
@@ -778,6 +779,11 @@ TOOLS: list[Tool] = [
                     "type": "boolean",
                     "default": False,
                     "description": "If true, append a final screenshot after all actions. The screenshot is saved to disk and its file path reference is included in the response; no base64 image enters the context.",
+                },
+                "final_screenshot_include_image": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true and final_screenshot=true, attach one compressed ImageContent block. All inline metadata stays inside final_screenshot; nested run_task_plan batches remain JSON-only.",
                 },
                 "screenshot_monitor": {
                     "type": "integer",

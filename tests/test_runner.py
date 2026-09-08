@@ -164,6 +164,43 @@ def test_run_task_plan_requires_tool_in_step() -> None:
         runner_mod.run_task_plan(steps=[{"args": {}}])
 
 
+@pytest.mark.parametrize(
+    ("task_id", "is_standalone", "expected_owner"),
+    [
+        ("explicit-task", False, "explicit-task"),
+        ("temporary-task", True, None),
+    ],
+)
+def test_run_task_plan_final_state_propagates_snapshot_owner(
+    monkeypatch, task_id, is_standalone, expected_owner
+) -> None:
+    captured = []
+
+    def fake_snapshot(*args, **kwargs):
+        captured.append(kwargs.get("owner_task_id"))
+        return {"snapshot_id": "final-snapshot", "controls": [], "screenshot_path": None}
+
+    monkeypatch.setattr(runner_mod.snapshot, "get_ui_snapshot", fake_snapshot)
+    monkeypatch.setattr(
+        runner_mod,
+        "_call_tool",
+        lambda *args, **kwargs: json.dumps({"slept": True}),
+    )
+
+    result = runner_mod.run_task_plan(
+        steps=[{"tool": "sleep", "args": {"duration": 0}}],
+        trace_id=f"final-state-{is_standalone}",
+        capture_screenshots=False,
+        final_state=True,
+        task_id=task_id,
+        is_standalone=is_standalone,
+    )
+
+    assert captured == [expected_owner]
+    assert result["final_state"]["snapshot_id"] == "final-snapshot"
+    assert result["final_state_path"] is not None
+
+
 def test_retry_step_single_replays_one_step(monkeypatch, tmp_path) -> None:
     call_log = []
 

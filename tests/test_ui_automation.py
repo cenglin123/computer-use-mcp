@@ -430,18 +430,6 @@ def test_get_top_level_windows_in_rect_returns_none_when_win32_unavailable(
     assert uia_mod.get_top_level_windows_in_rect((0, 0, 200, 200)) is None
 
 
-def test_enum_windows_win32_real_desktop_smoke(monkeypatch) -> None:
-    if uia_mod._user32 is None:
-        pytest.skip("Win32 unavailable on this platform")
-    monkeypatch.setattr(uia_mod, "_enum_windows_win32", _REAL_ENUM_WINDOWS)
-
-    windows = uia_mod._enum_windows_win32()
-
-    assert windows is not None
-    assert len(windows) > 0
-    assert all(isinstance(window.hwnd, int) and window.hwnd for window in windows)
-
-
 def _window_tree(window_name: str = "Genshin Impact") -> tuple[_FakeControl, _FakeControl]:
     """Build a desktop tree with one activatable window; return (root, window)."""
     window = _FakeControl(

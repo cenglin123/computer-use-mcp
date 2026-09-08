@@ -11,7 +11,7 @@
 
 MCP 客户端（如 Claude Desktop、Codex、Kimi Code 或其他支持 stdio MCP 的客户端）调用本服务器的 tools → `mcp_server.py` 解析请求 → `core.py` 执行截图/鼠标/键盘/滚动操作，**截图保存为本地 PNG 文件并只返回文件路径引用**，模型通过客户端提供的多模态文件读取能力按需读取图像 → 返回操作结果。
 
-`ui_automation.py` 作为可选补充，用于在坐标点击之外直接获取控件信息，提高稳定性。`snapshot.py` 在 UIA 可用时生成结构化控件树快照，让模型可以凭 UID 操作控件，跳过反复截图估算坐标。`trace.py` 记录每次调用的步骤、结果、耗时和错误，支持事后复盘。`safety.py` 为公开执行入口提供主屏坐标、目标窗口和输入内容检查；`core.py` 在最终输入原语再次强制主屏坐标边界，避免直接调用绕过。
+`ui_automation.py` 作为可选补充，用于在坐标点击之外直接获取控件信息，提高稳定性。`snapshot.py` 在 UIA 可用时生成结构化控件树快照，并在进程内短期注册 `snapshot_id`；模型可凭句柄操作控件，服务端在点击前按原作用域重取 live tree、验证稳定身份并使用最新 bbox。`trace.py` 记录每次调用的步骤、结果、耗时和错误，支持事后复盘。`safety.py` 为公开执行入口提供主屏坐标、目标窗口和输入内容检查；`core.py` 在最终输入原语再次强制主屏坐标边界，避免直接调用绕过。
 
 关键不变量：所有坐标都使用**物理虚拟屏幕像素**（mss 坐标系），与截图像素 1:1 对应；只读感知可覆盖虚拟桌面和副屏，真实输入只允许主屏内非负坐标；不允许在安全检查失败时静默降级执行。
 
@@ -68,6 +68,8 @@ MCP 客户端（如 Claude Desktop、Codex、Kimi Code 或其他支持 stdio MCP
 - **选择**：`screenshot` 工具把 PNG 保存到本地磁盘，只在响应里返回 `saved_path` 引用；多模态模型通过 `ReadMediaFile` 按需读取。
 - **取舍**：需要一轮额外工具调用来读图，但把图像数据从 MCP 调用和上下文里剥离，显著降低上下文压力。
 
+显式 `include_image=true` 是受预算控制的压缩视图：原始 PNG 始终全分辨率落盘，inline 文本返回尺寸、source/inline 坐标空间及 `inline_scale_x/y`（source 像素 / inline 像素），按像素中心映射后再叠加截图 sidecar 的捕获偏移。`batch.final_screenshot_include_image` 在顶层只编码和计费一次；嵌套 `run_task_plan` batch 固定返回路径和元数据，不把 ImageContent 向外传播。
+
 ### 为什么引入 guidance 单一事实源
 
 - **场景**：公开分发后，不同 MCP 客户端对 prompts、Skill、文档和工具描述的支持不一致；如果每层各写一套使用纪律，容易漂移。
@@ -83,8 +85,8 @@ MCP 客户端（如 Claude Desktop、Codex、Kimi Code 或其他支持 stdio MCP
 ### 为什么引入结构化 UI 快照
 
 - **场景**：模型每做一次动作都要先看图再估算坐标，往返次数多；chrome-devtools 的 accessibility tree + UID 模式能显著减少决策回合。
-- **选择**：新增 `get_ui_snapshot`，基于 `uiautomation` 返回带快照级 UID 的控件树摘要。`click_by_uid` 等工具（阶段 2）凭 UID 操作，失败时返回 `stale_uid`。
-- **取舍**：UID 仅对当前快照有效，UI 变化后必须重新取快照；但比反复截图估算坐标更稳定、更高效。
+- **选择**：新增 `get_ui_snapshot`，基于 `uiautomation` 返回带身份字段和短期 `snapshot_id` 的控件树摘要。`click_by_uid` 优先凭句柄重取 live tree；身份锚点缺失、变化、过期或 ownership 不符时统一返回 `stale_uid`。完整快照仍保留为 legacy 兼容路径。
+- **取舍**：句柄只在当前进程内保留 30 秒且最多 64 个，避免客户端回传大树，同时允许控件仅移动 bbox 时安全更新点击坐标。
 
 ### 为什么添加结构化 Trace
 
@@ -132,7 +134,7 @@ MCP 客户端（如 Claude Desktop、Codex、Kimi Code 或其他支持 stdio MCP
 
 - **单元测试**：覆盖配置、安全规则、坐标转换、trace/task 状态机等不依赖真实输入设备的逻辑，由 `pytest tests/ -m "not manual"` 自动运行。
 - **Mock 集成测试**：在 `tests/test_mcp_server.py`、`tests/test_launcher.py` 等模块中，对 MCP 工具分发、batch 编排、launcher 路径解析使用 mock 的 UIA/Shell 对象验证接口契约，避免依赖真实桌面。
-- **真实 GUI 集成测试**：`tests/manual/` 下的测试在真实 Windows 桌面运行，会启动 Notepad、截取屏幕、读取 UIA 树。默认被 `manual` marker 跳过，需设置 `COMPUTER_USE_RUN_MANUAL=1` 并在无人操作输入设备时运行。
+- **真实 GUI 集成测试**：`tests/manual/` 下的测试在真实 Windows 桌面运行，会启动 Notepad、截取屏幕、读取 UIA 树。默认递归收集排除该目录；显式运行时使用 `COMPUTER_USE_RUN_MANUAL=1 pytest tests/manual -m manual`，并在无人操作输入设备时运行。
 - **手动/ exploratory 验证**：`python -m computer_use doctor`、调试 CLI 和 `tools/smoke_mcp_client.py` 用于安装后自检和协议 smoke test，不替代自动化测试。
 
 ## 不在这里记的内容

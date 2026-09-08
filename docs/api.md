@@ -40,6 +40,8 @@ screenshot 保存 PNG 到本地并返回路径。读取该文件即可观察界�
 
 **上下文保护原则**：`screenshot` 始终将全分辨率 PNG 保存到本地目录，上下文默认只保留文件路径引用，不返回 base64 图像；唯一例外是显式传 `include_image=true`，此时经过压缩的图像以独立的 `ImageContent` 块返回（不在 JSON 文本内）。显式 task 默认最多返回 3 张内联图像（`image.inline.max_images_per_task`）；超限后截图仍会落盘，但文本结果包含 `inline_image=false`、`inline_image_skipped=context_budget_exhausted` 与 `visual_context` 计数。预算按 task 持久化，不能在原 task 内重置；独立调用不受此限制。默认保存到 `~/.computer-use/screenshots/`；显式 `save_path` 必须位于配置的 `screenshot_dir` 内，不能使用 `..`、UNC、盘符相对路径或目录本身逃逸。`batch` 的 `final_screenshot` 默认关闭。
 
+内联图片是压缩视图，原始 PNG 的像素坐标不能直接套用到内联图。成功的 inline 响应包含 `inline_image_width/height`、`inline_source_width/height`、`inline_scale_x/y`（source 像素 / inline 像素）、`inline_coordinate_space="inline_image_pixels"` 和 `source_coordinate_space="saved_image_pixels"`。两种空间都以左上角为原点、单位为像素；映射时按像素中心计算并限制到原图边界，再将 `capture_left/capture_top` 加回屏幕坐标。
+
 **内联图像压缩**（v2.9.0+）：当 `include_image=true` 时，内联图像会经过以下处理以降低上下文体积：
 - 若宽度超过 `image.inline.max_width`（默认 1600px），按比例缩小
 - 以 JPEG 格式编码（质量由 `image.inline.jpeg_quality` 控制，默认 75）
@@ -52,8 +54,8 @@ screenshot 保存 PNG 到本地并返回路径。读取该文件即可观察界�
 
 ### 感知类
 
-- `get_ui_snapshot`：返回当前 UI 自动化树的结构化快照，含每个可交互控件的 `uid`、`name`、`control_type`、`class_name`、`bbox`（相对虚拟屏幕坐标）和 `path`。默认 `scope=foreground`（仅前台窗口），可传 `scope=desktop` 遍历完整桌面；可传 `include_screenshot=true` 同时保存一张截图并返回路径。返回的 `uid` 是**快照级自包含句柄**，仅在本次快照返回结果中有效；窗口刷新或 UI 重排后复用会返回 `{"error": "stale_uid"}`。遍历完整桌面可能耗时数秒，且输出 JSON 可达数百 KB（高成本操作，易导致上下文膨胀），优先使用前台窗口范围。**不要使用 `scope=desktop` 配合 `include_screenshot=true`；该组合会被 MCP 分发层直接拦截并返回 `high_cost_snapshot_blocked`。** 即便只取 `scope=desktop`，序列化后的 JSON 一旦超过内联预算（默认 200K chars）会被替换为 `snapshot_output_too_large` 紧凑错误，避免数百 KB 甚至 MB 级工具输出进入上下文；此时应改用 `scope=foreground` 或 `find_control` 配合窄条件。
-- `screenshot`：截图后保存为 PNG，返回 `screenshot_taken`、`monitor`、`width`、`height`、`saved_path`、`timestamp`、`coordinate_space`（`monitor` 或 `virtual_desktop`）、`capture_left`、`capture_top`、`metadata_path`。默认图像不以 base64 形式进入上下文，模型应使用返回的路径通过 `ReadMediaFile` 等工具读取；传 `include_image=true` 时，全分辨率 base64 在独立的 `ImageContent` 块中随结果返回（文本块加 `inline_image: true`），仅建议在会渲染图像工具结果的客户端开启，超大截图（如 `monitor=0`，base64 超 3MB）会静默退化为纯路径并加 `inline_image_skipped`。默认捕获主屏（`monitor=1`），传 `monitor=0` 可捕获整个虚拟桌面，传 `save_path` 可覆盖保存位置。保存目录可在 `config.yaml` 的 `screenshot_dir` 中配置。保存前会在当前光标位置叠加红色十字标记；捕获单个显示器时会按该显示器左上角换算图像内坐标，光标不在捕获范围内则不绘制。PNG 旁会写入 sidecar JSON（`<saved_path>.json`），包含 `schema_version`、`screenshot_path`、`monitor`、`coordinate_space`、`capture_left`、`capture_top`、`width`、`height`、`created_at`，供 `click_on_screenshot` 和 `crop_screenshot` 映射图像像素到屏幕坐标。
+- `get_ui_snapshot`：返回当前 UI 自动化树的结构化快照，含控件的 `uid`、`identity`（`native_handle`、`process_id`、`runtime_id`，缺失值为 JSON `null`）、`name`、`control_type`、`class_name`、`bbox` 和 `path`，并返回进程内短期 `snapshot_id`。新调用优先把 `snapshot_id` 交给 `click_by_uid`；句柄 TTL 30 秒、容量 64，且按 explicit task ownership 隔离。窗口刷新或可观测身份变化后复用会返回 `{"error": "stale_uid"}`。旧的完整 `snapshot` 参数保留为 legacy，并继续执行原有实时安全检查。默认 `scope=foreground`（仅前台窗口），可传 `scope=desktop` 遍历完整桌面；可传 `include_screenshot=true` 同时保存一张截图并返回路径。遍历完整桌面可能耗时数秒，且输出 JSON 可达数百 KB（高成本操作，易导致上下文膨胀），优先使用前台窗口范围。**不要使用 `scope=desktop` 配合 `include_screenshot=true`；该组合会被 MCP 分发层直接拦截并返回 `high_cost_snapshot_blocked`。**
+- `screenshot`：截图后保存为 PNG，返回 `screenshot_taken`、`monitor`、`width`、`height`、`saved_path`、`timestamp`、`coordinate_space`、`capture_left`、`capture_top`、`metadata_path`。传 `include_image=true` 时，压缩图在独立 `ImageContent` 块中返回，JSON 永不含 base64；成功文本额外返回 inline/source 尺寸、比例和坐标空间字段。编码失败、超大图、上下文预算耗尽或预算不可用时保留路径并返回机器可读的 `inline_image_skipped` 原因。默认捕获主屏（`monitor=1`），传 `monitor=0` 可捕获整个虚拟桌面，传 `save_path` 可覆盖保存位置。保存目录可在 `config.yaml` 的 `screenshot_dir` 中配置。
 - `get_monitors`：返回所有显示器的物理边界和主副标识，帮助 Agent 理解坐标系。
 
 ### 输入类
@@ -73,7 +75,7 @@ screenshot 保存 PNG 到本地并返回路径。读取该文件即可观察界�
 - `type`：模拟键盘输入文本。当前光标位置决定输入目标，光标必须位于主屏；键盘组合、按键按下/释放和单键输入遵循同一边界。
 - `key_combo`：模拟组合键（如 `ctrl`, `c`）。
 - `key_down` / `key_up` / `press_key`：更细粒度的键盘事件，分别用于按住、释放、按压单个键，便于构造 `ctrl`/`shift`/`alt` 等组合或长按场景。
-- `click_by_uid`：snapshot 仅提供 UID 对应的定位坐标；执行点击前会按最终坐标实时检查目标窗口，不信任客户端 snapshot 中的进程、窗口类名或控件类型元数据。
+- `click_by_uid`：新调用必须传 `snapshot_id`，服务端会按原 scope 重取 live snapshot，以 control-level native handle + process id、RuntimeId 和语义字段校验后使用 live bbox；身份不稳定、句柄过期、ownership 不符或语义变化均在输入前返回 `stale_uid`。旧完整 `snapshot` 参数是 legacy 兼容路径，仍按原实时落点安全检查执行。
 - `click_on_screenshot`：在已保存的截图上按图像像素坐标点击。读取截图的 sidecar metadata（`<saved_path>.json`）将 `(image_x, image_y)` 映射为屏幕坐标，再走完整安全链（`validate_coordinate` → `inspect_point` → `check_target_window`）。映射后坐标仍受主屏输入限制，落入副屏会被 `SafetyError` 拒绝。缺少 sidecar 时返回 `screenshot_metadata_not_found`；图像坐标越界返回 `image_coordinate_out_of_bounds`；PNG 缺失返回 `screenshot_file_not_found`。**视觉目标应优先使用此工具，而非从缩放聊天预览估算裸 `click(x, y)` 坐标。** 支持 `button`、`duration`、`double_click` 参数。成功返回包含 `screen_x`/`screen_y`/`coordinate_space`/`monitor`，便于 trace 复盘。
 - `crop_screenshot`：从已保存的截图中裁剪一个区域，保留坐标 metadata 以供后续 `click_on_screenshot`。裁剪图的 `capture_left/capture_top` 继承源截图的偏移量（`source_capture_left + x`、`source_capture_top + y`），因此对裁剪图调用 `click_on_screenshot(image_x, image_y)` 仍能映射回原始屏幕坐标。用于放大观察小目标。裁剪区域越界时返回 `image_coordinate_out_of_bounds`。
 
@@ -99,11 +101,12 @@ screenshot 保存 PNG 到本地并返回路径。读取该文件即可观察界�
   - `actions`：工具调用数组，每项包含 `tool`（canonical 工具名）、`args`（参数对象），以及可选的 `capture_snapshot`（在该动作执行前调用 `get_ui_snapshot` 并保存 UI-tree JSON 路径到该步骤结果的 `snapshot` 字段，便于复盘定位）。
   - `stop_on_error`（默认 `true`）：遇到错误时是否停止后续动作。
   - `final_screenshot`（默认 `false`）：执行完成后是否追加一张最终截图。截图会保存到磁盘并在 `final_screenshot` 中返回 `{saved_path, monitor, width, height, timestamp}`，不会返回 base64。
+  - `final_screenshot_include_image`（默认 `false`）：仅在 `final_screenshot=true` 时生效。成功时顶层响应只有一个与 `final_screenshot.saved_path` 关联的 `ImageContent`，所有 inline 元数据均位于 `final_screenshot` 对象内，JSON 永不含 base64；编码、大小或预算失败时保留路径并返回 `inline_image_skipped`。嵌套在 `run_task_plan` 中的 batch 固定为 JSON-only，即使传入此标志也不传播 ImageContent。
   - `screenshot_monitor`（默认 `1`）：最终截图的显示器索引，`0` 表示整个虚拟桌面。
 
 `tool` 的 Schema enum 是权威集合。已知外部 MCP 前缀（如 `computer-use_press_key`、`mcp__computer-use__press_key`）会被规范化为 canonical 名称，但响应会同时返回 `requested_tool` 和 `tool`。未知、拼错或禁止嵌套的工具名返回结构化 `invalid_tool`、候选和 allowed tools；不会继续执行真实输入动作。
 
-返回 JSON 包含 `results`（每步结果，含 `index`、`requested_tool`、`tool`、`result`、`timestamp`）、`status`、`failed_index`、`error_kind`、`executed_count`、`requested_count`、`trace_id`、`trace_path`、`artifact_root`、`artifacts` 和 `timestamp`；当 `final_screenshot=true` 时还会包含 `final_screenshot`（保存路径引用）。`timeout=true` 视为失败。`batch` 内禁止再次调用 `batch` 或 `run_task_plan`，单次最多展开 100 个动作。
+返回 JSON 包含 `results`（每步结果，含 `index`、`requested_tool`、`tool`、`result`、`timestamp`）、`status`、`failed_index`、`error_kind`、`executed_count`、`requested_count`、`trace_id`、`trace_path`、`artifact_root`、`artifacts` 和 `timestamp`；当 `final_screenshot=true` 时还会包含 `final_screenshot`（保存路径引用及可选 inline 元数据）。`timeout=true` 视为失败。`batch` 内禁止再次调用 `batch` 或 `run_task_plan`，单次最多展开 100 个动作。
 
 `artifacts` 由 trace 层的扁平 manifest 派生，只列实际存在的文件：
 
@@ -122,9 +125,12 @@ screenshot 保存 PNG 到本地并返回路径。读取该文件即可观察界�
     {"tool": "sleep", "args": {"duration": 1}},
     {"tool": "click", "args": {"x": 1180, "y": 415}}
   ],
-  "final_screenshot": true
+  "final_screenshot": true,
+  "final_screenshot_include_image": true
 }
 ```
+
+顶层 batch 的 `final_screenshot_include_image=true` 会返回一个 JSON `TextContent` 和一个 `ImageContent`；图片元数据与 `final_screenshot.saved_path` 对应。`run_task_plan` 内嵌 batch 的响应仍只有路径和元数据，需由顶层调用者显式请求一次 inline 图。
 
 ## 典型调用流程示例
 
@@ -178,7 +184,7 @@ screenshot 保存 PNG 到本地并返回路径。读取该文件即可观察界�
 
 ### 复合执行类
 
-- `click_by_uid`：根据 `get_ui_snapshot` 返回的 `uid` 点击对应控件。必须同时传入完整的 `snapshot` 对象（UID 仅在当前快照内有效）。句柄失效时返回 `{"error": "stale_uid"}`。
+- `click_by_uid`：根据 `get_ui_snapshot` 返回的 `uid` 点击对应控件。新调用传 `snapshot_id`；服务端会重取 live snapshot 并验证稳定身份、语义字段和实时 bbox。`snapshot` 保留为 legacy 兼容字段，两个字段同时传入返回 `snapshot_selector_conflict`，都缺失返回 `snapshot_required`。
 - `click_by_text`：按显示文本在 UIA 树中查找并点击最匹配控件。未命中返回 `{"error": "ui_not_found", "candidates": [...]}`。
 - `open_menu(path=["工具", "文件和注册表查找器"])`：依次点击菜单路径中的每个 UIA 控件；未命中时停止并返回 `ui_not_found`。
 - `fill_form(fields=[{"name": "用户名", "value": "xxx"}, ...])`：批量填表，每个 field 按 `name` 定位输入框，先点击聚焦再输入文本。危险文本会被 `validate_text_input` 拒绝。
@@ -192,7 +198,7 @@ screenshot 保存 PNG 到本地并返回路径。读取该文件即可观察界�
   - `steps`：步骤数组，每项 `{"tool": ..., "args": ...}`，支持普通工具、复合工具和一层 `batch`，禁止嵌套 `run_task_plan`。
   - `final_state`（默认 `false`）：任务结束时是否捕获 `get_ui_snapshot(include_screenshot=true)`。
   - `capture_screenshots`（默认 `true`）：是否为每个 step 自动截图并写入 trace。
-  返回 `trace_id`、`trace_path`、`artifact_root`、`artifacts`、`results`、`report_path`、`status`、`failed_index`、`error_kind`、`executed_count`、`requested_count`，以及可选的 `final_state_path`。`error`、`timeout=true` 和 PyAutoGUI fail-safe 均按失败处理；单次最多展开 100 个步骤。
+  返回 `trace_id`、`trace_path`、`artifact_root`、`artifacts`、`results`、`report_path`、`status`、`failed_index`、`error_kind`、`executed_count`、`requested_count`，以及启用 `final_state` 时的 `final_state` 对象（固定包含 `snapshot_id`，并带快照/截图路径）和兼容字段 `final_state_path`。没有 `final_state` 时不返回 `final_state.snapshot_id`。`error`、`timeout=true` 和 PyAutoGUI fail-safe 均按失败处理；单次最多展开 100 个步骤。
 - `retry_step(trace_id, step_index, mode)`：重放 trace 中的某一步。
   - `mode="single"`（默认）：仅重执行该 step。
   - `mode="from_step"`：从该 step 起顺序重放后续所有 step。

@@ -343,7 +343,10 @@ def test_screenshot_inline_too_large_skips(tmp_path, monkeypatch) -> None:
             )
         )
         assert len(content) == 1
-        assert json.loads(_text_of(content[0]))["inline_image_skipped"] == "payload_too_large"
+        oversized = json.loads(_text_of(content[0]))
+        assert oversized["inline_image_skipped"] == "payload_too_large"
+        assert oversized["inline_source_width"] == 1920
+        assert oversized["inline_source_height"] == 1080
         assert task_session.visual_context_state(task_id)["used"] == 0
     finally:
         server.MAX_INLINE_IMAGE_BASE64_BYTES = orig_limit
@@ -399,6 +402,53 @@ def test_screenshot_inline_uses_jpeg_compression(tmp_path, monkeypatch):
     decoded = Image.open(io.BytesIO(raw))
     assert decoded.width == 800
     assert decoded.height == 450
+    assert text_data["inline_image_width"] == 800
+    assert text_data["inline_image_height"] == 450
+    assert text_data["inline_source_width"] == 1920
+    assert text_data["inline_source_height"] == 1080
+    assert text_data["inline_scale_x"] == 2.4
+    assert text_data["inline_scale_y"] == 2.4
+    assert text_data["inline_coordinate_space"] == "inline_image_pixels"
+    assert text_data["source_coordinate_space"] == "saved_image_pixels"
+
+
+def test_screenshot_inline_preserves_capture_coordinate_metadata(tmp_path, monkeypatch):
+    import asyncio
+    import computer_use.mcp_server as server
+    from PIL import Image
+
+    monkeypatch.setattr(
+        server,
+        "load_config",
+        lambda: {
+            "image": {"inline": {"max_width": 200, "jpeg_quality": 80}},
+        },
+    )
+    png = tmp_path / "offset.png"
+    Image.new("RGB", (400, 300), color=(20, 30, 40)).save(png, format="PNG")
+    result = _png_result(
+        png,
+        {
+            "width": 400,
+            "height": 300,
+            "monitor": 2,
+            "coordinate_space": "monitor",
+            "capture_left": -1920,
+            "capture_top": 9,
+        },
+    )
+
+    content = asyncio.run(server._screenshot_result_content(result))
+    data = json.loads(_text_of(content[0]))
+
+    assert data["inline_image_width"] == 200
+    assert data["inline_image_height"] == 150
+    assert data["inline_scale_x"] == 2.0
+    assert data["inline_scale_y"] == 2.0
+    assert data["monitor"] == 2
+    assert data["coordinate_space"] == "monitor"
+    assert data["capture_left"] == -1920
+    assert data["capture_top"] == 9
 
 
 def test_include_image_not_forwarded_to_dispatch(monkeypatch) -> None:
@@ -415,6 +465,59 @@ def test_include_image_not_forwarded_to_dispatch(monkeypatch) -> None:
     _call_tool("screenshot", {"monitor": 1, "include_image": True})
     assert "include_image" not in captured["args"]
     assert captured["args"]["monitor"] == 1
+
+
+def test_screenshot_inline_post_reserve_assembly_failure_rolls_back(
+    tmp_path, monkeypatch
+) -> None:
+    import asyncio
+    import computer_use.mcp_server as server
+    import computer_use.task_session as task_session
+    from PIL import Image
+
+    monkeypatch.setattr(task_session, "task_dir", lambda: tmp_path / "tasks")
+    task_id = task_session.start_task("post reserve rollback")["task_id"]
+    png = tmp_path / "shot.png"
+    Image.new("RGB", (100, 50), color=(100, 200, 50)).save(png, format="PNG")
+
+    def fail_image_content(*args, **kwargs):
+        raise RuntimeError("assembly failed")
+
+    monkeypatch.setattr(server, "ImageContent", fail_image_content)
+    result = asyncio.run(
+        server._screenshot_result_content(_png_result(png, {"task_id": task_id}))
+    )
+
+    data = json.loads(_text_of(result[0]))
+    assert data["inline_image"] is False
+    assert data["inline_image_skipped"] == "encoding_failed"
+    assert task_session.visual_context_state(task_id)["used"] == 0
+
+
+def test_screenshot_inline_reserve_failure_does_not_consume_budget(
+    tmp_path, monkeypatch
+) -> None:
+    import asyncio
+    import computer_use.mcp_server as server
+    import computer_use.task_session as task_session
+    from PIL import Image
+
+    monkeypatch.setattr(task_session, "task_dir", lambda: tmp_path / "tasks")
+    task_id = task_session.start_task("reserve failure")["task_id"]
+    png = tmp_path / "shot.png"
+    Image.new("RGB", (100, 50), color=(100, 200, 50)).save(png, format="PNG")
+    monkeypatch.setattr(
+        task_session,
+        "reserve_inline_image",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("budget unavailable")),
+    )
+
+    result = asyncio.run(
+        server._screenshot_result_content(_png_result(png, {"task_id": task_id}))
+    )
+    data = json.loads(_text_of(result[0]))
+    assert data["inline_image_skipped"] == "context_budget_unavailable"
+    assert task_session.visual_context_state(task_id)["used"] == 0
 
 
 @pytest.mark.parametrize(
@@ -666,6 +769,20 @@ def test_executable_tool_schemas_include_optional_task_id():
             assert "task_id" in properties
         else:
             assert properties["task_id"]["type"] == "string"
+
+
+def test_snapshot_and_batch_schema_contracts_expose_new_selectors() -> None:
+    by_name = {tool.name: tool for tool in TOOLS}
+    click_schema = by_name["click_by_uid"].inputSchema
+    click_properties = click_schema["properties"]
+    assert "oneOf" not in click_schema
+    assert set(("snapshot_id", "snapshot")) <= click_properties.keys()
+    assert "exactly one" in by_name["click_by_uid"].description
+
+    batch_schema = by_name["batch"].inputSchema
+    include_schema = batch_schema["properties"]["final_screenshot_include_image"]
+    assert include_schema["type"] == "boolean"
+    assert "nested run_task_plan" in include_schema["description"]
 
 
 def test_finish_task_schema_exposes_closed_segment_contract():
@@ -995,23 +1112,6 @@ def test_screenshot_save_path_rejects_path_edge_cases(
 
         assert "error" in data
         assert "screenshot_dir" in data["error"]
-
-
-@pytest.mark.manual
-@pytest.mark.skipif(
-    os.environ.get("COMPUTER_USE_RUN_MANUAL") != "1",
-    reason="requires an interactive Windows desktop",
-)
-def test_manual_real_screenshot_capture(monkeypatch, tmp_path) -> None:
-    import computer_use.mcp_server as server
-
-    config = _minimal_config(str(tmp_path))
-    monkeypatch.setattr(server, "load_config", lambda: config)
-
-    data = json.loads(_call_tool("screenshot", {"monitor": 1}))
-
-    assert data["screenshot_taken"] is True
-    assert Path(data["saved_path"]).is_file()
 
 
 def test_type_allows_safe_password_control(monkeypatch) -> None:
@@ -1473,6 +1573,181 @@ def test_batch_tool_runs_actions(monkeypatch) -> None:
         "report": None,
     }
     assert "timestamp" in data
+
+
+def test_batch_final_screenshot_inline_attaches_one_image_and_reserves_once(
+    tmp_path, monkeypatch
+) -> None:
+    import asyncio
+    import computer_use.mcp_server as server
+    import computer_use.task_session as task_session
+    from PIL import Image
+
+    monkeypatch.setattr(task_session, "task_dir", lambda: tmp_path / "tasks")
+    task_id = task_session.start_task("batch inline image")["task_id"]
+    png = tmp_path / "final.png"
+    Image.new("RGB", (400, 300), color=(100, 200, 50)).save(png, format="PNG")
+    result = {
+        "results": [],
+        "final_screenshot": {
+            "screenshot_taken": True,
+            "saved_path": str(png),
+            "task_id": task_id,
+            "capture_left": -10,
+            "capture_top": 20,
+            "coordinate_space": "monitor",
+            "monitor": 1,
+        },
+    }
+
+    content = asyncio.run(
+        server._batch_result_content(json.dumps(result), include_image=True)
+    )
+
+    assert len(content) == 2
+    text = _text_of(content[0])
+    data = json.loads(text)
+    final = data["final_screenshot"]
+    assert final["inline_image"] is True
+    assert final["inline_image_width"] == 400
+    assert final["inline_image_height"] == 300
+    assert final["capture_left"] == -10
+    assert final["capture_top"] == 20
+    assert _image_of(content[1]).data not in text
+    assert task_session.visual_context_state(task_id)["used"] == 1
+
+
+def test_batch_final_include_image_is_ignored_without_final_screenshot(monkeypatch):
+    import computer_use.mcp_server as server
+
+    result = json.loads(
+        server._batch_tool(
+            {
+                "actions": [],
+                "final_screenshot": False,
+                "final_screenshot_include_image": True,
+            },
+            trace_id="batch-no-final-image",
+        )
+    )
+
+    assert "final_screenshot" not in result
+    assert "final_screenshot_error" not in result
+
+
+def test_nested_batch_final_inline_is_marked_json_only(monkeypatch, tmp_path):
+    import computer_use.mcp_server as server
+
+    screenshot_path = tmp_path / "nested.png"
+
+    monkeypatch.setattr(
+        server,
+        "get_coordinate_system",
+        lambda: SimpleNamespace(get_monitors=lambda: [{"left": 0, "top": 0, "width": 1920, "height": 1080}]),
+    )
+    monkeypatch.setattr(
+        server,
+        "_call_tool",
+        lambda name, args, **kwargs: _png_result(screenshot_path),
+    )
+
+    result = json.loads(
+        server._batch_tool(
+            {
+                "actions": [],
+                "final_screenshot": True,
+                "final_screenshot_include_image": True,
+            },
+            trace_id="nested-batch-image",
+            parent_step_index=1,
+        )
+    )
+
+    assert result["final_screenshot"]["inline_image"] is False
+    assert result["final_screenshot"]["inline_image_skipped"] == (
+        "nested_batch_image_ignored"
+    )
+
+
+def test_click_by_uid_selector_combinations_are_deterministic(monkeypatch):
+    import computer_use.mcp_server as server
+
+    captured = {}
+
+    def fake_click(*args, **kwargs):
+        captured.update(args=args, kwargs=kwargs)
+        return {"clicked": True, "uid": args[0]}
+
+    import computer_use.snapshot as snapshot_mod
+    monkeypatch.setattr(snapshot_mod, "click_by_uid", fake_click)
+    cs = SimpleNamespace()
+
+    missing = json.loads(server._dispatch_tool("click_by_uid", {"uid": "u"}, cs))
+    conflict = json.loads(
+        server._dispatch_tool(
+            "click_by_uid",
+            {"uid": "u", "snapshot_id": "sid", "snapshot": {"controls": []}},
+            cs,
+        )
+    )
+    selected = json.loads(
+        server._dispatch_tool(
+            "click_by_uid",
+            {"uid": "u", "snapshot_id": "sid"},
+            cs,
+            task_id="task-1",
+            is_standalone=False,
+        )
+    )
+
+    assert missing["error"] == "snapshot_required"
+    assert conflict["error"] == "snapshot_selector_conflict"
+    assert selected["clicked"] is True
+    assert captured["kwargs"]["snapshot_id"] == "sid"
+    assert captured["kwargs"]["owner_task_id"] == "task-1"
+
+
+def test_get_snapshot_and_batch_capture_propagate_owner(monkeypatch, tmp_path):
+    import computer_use.mcp_server as server
+    import computer_use.snapshot as snapshot_mod
+
+    calls = []
+
+    def fake_get(scope, include_screenshot, trace_id=None, owner_task_id=None):
+        calls.append((scope, include_screenshot, trace_id, owner_task_id))
+        return {"scope": scope, "controls": [], "snapshot_id": "sid"}
+
+    monkeypatch.setattr(snapshot_mod, "get_ui_snapshot", fake_get)
+    server._dispatch_tool(
+        "get_ui_snapshot",
+        {"scope": "foreground", "include_screenshot": False},
+        SimpleNamespace(),
+        trace_id="owner-trace",
+        task_id="task-explicit",
+        is_standalone=False,
+    )
+    server._dispatch_tool(
+        "get_ui_snapshot",
+        {"scope": "foreground", "include_screenshot": False},
+        SimpleNamespace(),
+        trace_id="standalone-trace",
+        task_id="task-temporary",
+        is_standalone=True,
+    )
+    server._batch_tool(
+        {
+            "actions": [
+                {"tool": "sleep", "args": {}, "capture_snapshot": True},
+            ],
+        },
+        trace_id="batch-owner-trace",
+        task_id="task-explicit",
+        is_standalone=False,
+    )
+
+    assert calls[0][3] == "task-explicit"
+    assert calls[1][3] is None
+    assert calls[2][3] == "task-explicit"
 
 
 def test_batch_tool_stop_on_error(monkeypatch) -> None:
@@ -3289,6 +3564,7 @@ def test_screenshot_sidecar_records_cursor_image_position(monkeypatch, tmp_path)
     config = _minimal_config(str(tmp_path))
     monkeypatch.setattr(server, "load_config", lambda: config)
     monkeypatch.setattr(server.pyautogui, "position", lambda: (25, 35))
+    monkeypatch.setattr(server, "save_screenshot", _fake_save_screenshot)
 
     data = json.loads(_call_tool("screenshot", {"monitor": 1}))
     meta = json.loads(Path(data["metadata_path"]).read_text(encoding="utf-8"))

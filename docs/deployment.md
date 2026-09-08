@@ -17,12 +17,12 @@
 
 #### 何时开启 `screenshot include_image`
 
-`screenshot` 支持可选 `include_image=true`，把全分辨率截图作为独立 `ImageContent` 块随结果内联返回，省去"截图→读盘"两个往返中的读盘那次。开启前提与权衡：
+`screenshot` 支持可选 `include_image=true`，把压缩视图作为独立 `ImageContent` 块随结果内联返回，原始 PNG 仍全分辨率落盘，省去"截图→读盘"两个往返中的读盘那次。成功响应包含 inline/source 尺寸、`inline_scale_x/y`（source 像素 / inline 像素）和两个坐标空间字段；按像素中心映射后再使用 `capture_left/top` 换算屏幕坐标。开启前提与权衡：
 
 - **客户端必须会渲染 MCP 工具结果里的 `ImageContent`**。Agent 无标准机制动态探测宿主能力，因此这是**运维侧判断**：仅在已确认支持的客户端上启用（已验证 OpenCode + Kimi 支持渲染）；不支持的客户端开了等于白传几 MB、零收益。
 - **仅 stdio 传输**。当前为 stdio-only，无 SSE 消息体上限问题；若将来引入 SSE/HTTP 代理，大 base64 会撞上代理消息上限，需另行处理。
 - **体积**：单屏 PNG 常 1–5MB；base64 超 3MB（约 2.25MB 原始 PNG，典型见于 `monitor=0` 全虚拟桌面）会自动退化为纯路径并加 `inline_image_skipped`。
-- **粒度**：本期仅 per-call 开启（按需在 `screenshot` 调用上传参），不提供部署级全局默认。
+- **粒度**：本期仅 per-call 开启（按需在 `screenshot` 调用上传参）；`batch` 通过 `final_screenshot_include_image=true` 在外层只附加一个 ImageContent 并只消耗一次预算，嵌套 `run_task_plan` batch 保持路径和元数据结果。
 
 ### 安装 SKILL 供框架默认加载（分发安装关键步骤）
 
@@ -147,7 +147,7 @@ agent 收到"更新 MCP 工具"请求时，先检查当前 OpenCode 配置使用
 ## 持久化与备份
 
 - 默认配置不启用持久化数据库。开启 `memory.enabled` 后会在 `~/.computer-use/memory/memory.db` 创建本地 SQLite WAL 队列与 FTS5 派生索引；JSON episode、candidate 和 active card 仍是可审计事实源，索引缺失时会从 active JSON 重建。
-- 新安装默认配置根目录为 `~/.computer-use/`：日志写入 `logs/`，截图写入 `screenshots/`，trace 写入 `traces/`，业务任务写入 `tasks/`，复盘报告写入 `reviews/`。
+- 新安装默认配置根目录为 `~/.computer-use/`：日志写入 `logs/`，截图写入 `screenshots/`，trace 写入 `traces/`，业务任务写入 `tasks/`，复盘报告写入 `reviews/`。UI 快照句柄只存在于当前 server 进程，TTL 30 秒、最多 64 个；显式 task 的句柄按 task ownership 隔离，standalone 与 direct Python 使用 unbound 句柄，server 重启后自然失效。
 - **复盘报告收集**：用户在执行窗口说"复盘/总结复盘报告"时，agent 用 `save_review` 把规范化报告(单 `.md`，YAML frontmatter + 正文)写入 `review_dir`(默认 `~/.computer-use/reviews/`，可在 `config.yaml` 配置)。收集反馈时让用户把该目录下对应 `.md` 发回(聊天附件 / GitHub Issue / 邮件)。报告含 `doctor` 环境快照与用户名/路径，**不含密钥或 `config.yaml` 内容**;分享前可预览脱敏。
 - `screenshot.save_path` 只能指向 `screenshot_dir` 内已存在的父目录，不能写入任意文件系统位置。
 - `input.*` 配置输入节奏：`input.action_pause`（pyautogui PAUSE，默认 0.02，钳制 0–0.1，**进程级全局开关**，回调影响所有输入工具）、`input.move_duration`（鼠标平滑移动时长，默认 0.1，钳制 0–1.0；hover 菜单场景仍应显式传更大 duration）、`input.type_interval`（逐字符间隔，默认 0.005，钳制 0–0.1）。目标应用出现丢键/丢点击时按旧值（0.1 / 0.2 / 0.01）调大回退。

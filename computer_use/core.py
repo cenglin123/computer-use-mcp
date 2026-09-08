@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import ctypes
 import io
+import math
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -391,13 +392,54 @@ def compress_for_inline(
     img = pil_img.copy()
     if img.mode not in ("RGB", "L"):
         img = img.convert("RGB")
-    if max_width > 0 and img.width > max_width:
-        ratio = max_width / img.width
-        new_h = max(int(img.height * ratio), 1)
-        img = img.resize((max_width, new_h), Image.LANCZOS)
+    inline_width, inline_height = inline_image_dimensions(
+        img.width, img.height, max_width
+    )
+    if (inline_width, inline_height) != img.size:
+        img = img.resize((inline_width, inline_height), Image.LANCZOS)
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
     return buf.getvalue(), "image/jpeg"
+
+
+def inline_image_dimensions(
+    source_width: int,
+    source_height: int,
+    max_width: int,
+) -> tuple[int, int]:
+    """Return the pixel dimensions used for an inline screenshot."""
+    if source_width <= 0 or source_height <= 0:
+        raise ValueError("source image dimensions must be positive")
+    if max_width <= 0 or source_width <= max_width:
+        return source_width, source_height
+    ratio = max_width / source_width
+    return max_width, max(int(source_height * ratio), 1)
+
+
+def map_inline_pixel_to_source(
+    inline_x: int,
+    inline_y: int,
+    *,
+    inline_width: int,
+    inline_height: int,
+    source_width: int,
+    source_height: int,
+) -> tuple[int, int]:
+    """Map an inline pixel centre to a clamped saved-image pixel."""
+    if inline_width <= 0 or inline_height <= 0:
+        raise ValueError("inline image dimensions must be positive")
+    if source_width <= 0 or source_height <= 0:
+        raise ValueError("source image dimensions must be positive")
+    source_x = math.floor((inline_x + 0.5) * source_width / inline_width)
+    source_y = math.floor((inline_y + 0.5) * source_height / inline_height)
+    return (
+        min(max(source_x, 0), source_width - 1),
+        min(max(source_y, 0), source_height - 1),
+    )
+
+
+get_inline_image_dimensions = inline_image_dimensions
+inline_pixel_to_source_pixel = map_inline_pixel_to_source
 
 
 def validate_duration(duration: float) -> float:

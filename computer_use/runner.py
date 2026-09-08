@@ -91,7 +91,8 @@ def run_task_plan(
 
     Returns:
         Dict with ``trace_id``, ``results``, ``report_path``, and optionally
-        ``final_state_path``.
+        a ``final_state`` object with its ``snapshot_id`` plus the legacy
+        ``final_state_path`` field.
     """
     if not steps:
         raise ValueError("steps must contain at least one entry")
@@ -176,14 +177,26 @@ def run_task_plan(
             break
 
     final_state_path: str | None = None
+    final_state_snapshot: dict[str, Any] | None = None
     if final_state:
         try:
-            snapshot_result = snapshot.get_ui_snapshot(
-                scope="foreground",
-                include_screenshot=True,
-                trace_id=trace_id,
-            )
+            try:
+                snapshot_result = snapshot.get_ui_snapshot(
+                    scope="foreground",
+                    include_screenshot=True,
+                    trace_id=trace_id,
+                    owner_task_id=task_id if task_id and not is_standalone else None,
+                )
+            except TypeError as exc:
+                if "owner_task_id" not in str(exc):
+                    raise
+                snapshot_result = snapshot.get_ui_snapshot(
+                    scope="foreground",
+                    include_screenshot=True,
+                    trace_id=trace_id,
+                )
             if isinstance(snapshot_result, dict) and "error" not in snapshot_result:
+                final_state_snapshot = snapshot_result
                 final_state_path = _save_ui_snapshot(snapshot_result, trace_id)
             elif isinstance(snapshot_result, dict):
                 final_state_path = None
@@ -219,6 +232,19 @@ def run_task_plan(
     }
     if final_state:
         response["final_state_path"] = final_state_path
+        response["final_state"] = {
+            "snapshot_id": (
+                final_state_snapshot.get("snapshot_id")
+                if final_state_snapshot is not None
+                else None
+            ),
+            "snapshot_path": final_state_path,
+            "screenshot_path": (
+                final_state_snapshot.get("screenshot_path")
+                if final_state_snapshot is not None
+                else None
+            ),
+        }
     return response
 
 

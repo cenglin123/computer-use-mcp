@@ -6,6 +6,15 @@
 - 当前工作状态写在 docs/CURRENT.md；CHANGELOG 只记录历史变更。
 -->
 
+## 2026-09-08
+
+### computer-use MCP 治理改进
+
+#### 变更内容
+- 增加 inline 截图的像素中心坐标元数据与映射说明、短期 snapshot_id 的所有权和 live identity 校验、batch 最终 ImageContent 与 reservation 回滚；将真实桌面 smoke 隔离到 tests/manual 并同步 Agent 指导。文档审计中唯一 ORPHAN 为 STRUCTURE 明确允许且被 .gitignore 忽略的本地 recipe，已确认非回归。
+
+---
+
 ## 2026-08-21
 
 ### feat: 把浏览器任务路由规则前移到会先进上下文的位置

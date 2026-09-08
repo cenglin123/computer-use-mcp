@@ -73,6 +73,26 @@ def test_inline_image_budget_is_atomic_under_concurrency() -> None:
     assert task_session.visual_context_state(task_id)["used"] == 3
 
 
+def test_inline_reservation_token_release_is_exact() -> None:
+    task_id = task_session.start_task("reservation token")["task_id"]
+    first = task_session.reserve_inline_image(task_id, "first.png")
+    second = task_session.reserve_inline_image(task_id, "second.png")
+
+    assert first["allowed"] is True
+    assert first["token"]
+    assert second["token"] != first["token"]
+    assert task_session.release_inline_image(task_id, "wrong-token") is False
+    assert task_session.visual_context_state(task_id)["used"] == 2
+    assert task_session.release_inline_image(task_id, first["token"]) is True
+    assert task_session.visual_context_state(task_id)["used"] == 1
+
+    replacement = task_session.reserve_inline_image(task_id, "replacement.png")
+    assert replacement["allowed"] is True
+    assert replacement["token"] != first["token"]
+    assert task_session.release_inline_image(task_id, first["token"]) is False
+    assert task_session.visual_context_state(task_id)["used"] == 2
+
+
 def test_inline_image_budget_is_independent_per_task() -> None:
     first = task_session.start_task("first visual budget")["task_id"]
     second = task_session.start_task("second visual budget")["task_id"]

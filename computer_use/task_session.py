@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import string
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +31,7 @@ _WINDOWS_DEVICE_NAMES = {
 _TERMINATION_REASONS = {"normal", "cancel", "dead_loop", "crash", "stale", "manual"}
 _EVIDENCE_COMPLETENESS = {"complete", "segment_only", "partial", "raw"}
 logger = logging.getLogger(__name__)
+_inline_budget_lock = threading.RLock()
 
 
 class TaskSessionError(Exception):
@@ -163,57 +165,90 @@ def _inline_budget(root: Path, task: dict[str, Any]) -> tuple[Path | None, int |
 
 
 def visual_context_state(task_id: str) -> dict[str, Any]:
-    root = _require_task_root(task_id)
-    task = _read_task_json(root)
-    _, limit = _inline_budget(root, task)
-    if limit is None:
+    with _inline_budget_lock:
+        root = _require_task_root(task_id)
+        task = _read_task_json(root)
+        _, limit = _inline_budget(root, task)
+        if limit is None:
+            return {
+                "enforced": False,
+                "limit": None,
+                "used": 0,
+                "remaining": None,
+            }
+        used = len(list(_visual_context_dir(root).glob("inline-*.json")))
         return {
-            "enforced": False,
-            "limit": None,
-            "used": 0,
-            "remaining": None,
+            "enforced": True,
+            "limit": limit,
+            "used": used,
+            "remaining": max(0, limit - used),
         }
-    used = len(list(_visual_context_dir(root).glob("inline-*.json")))
-    return {
-        "enforced": True,
-        "limit": limit,
-        "used": used,
-        "remaining": max(0, limit - used),
-    }
 
 
 def reserve_inline_image(task_id: str, screenshot_path: str) -> dict[str, Any]:
     """Atomically reserve one persisted inline-image slot for an explicit task."""
-    root = _require_task_root(task_id)
-    task = _read_task_json(root)
-    _, limit = _inline_budget(root, task)
-    if limit is None:
-        return {"allowed": True, **visual_context_state(task_id)}
+    with _inline_budget_lock:
+        root = _require_task_root(task_id)
+        task = _read_task_json(root)
+        _, limit = _inline_budget(root, task)
+        if limit is None:
+            return {"allowed": True, "token": None, **visual_context_state(task_id)}
 
-    context_dir = _visual_context_dir(root)
-    for index in range(1, limit + 1):
-        slot = context_dir / f"inline-{index:04d}.json"
-        try:
-            with open(slot, "x", encoding="utf-8") as handle:
-                json.dump(
-                    {
-                        "schema_version": 1,
-                        "sequence": index,
-                        "screenshot_path": screenshot_path,
-                        "created_at": _now(),
-                    },
-                    handle,
-                    ensure_ascii=False,
-                    indent=2,
-                    sort_keys=True,
-                )
-                handle.write("\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-            return {"allowed": True, **visual_context_state(task_id)}
-        except FileExistsError:
-            continue
-    return {"allowed": False, **visual_context_state(task_id)}
+        context_dir = _visual_context_dir(root)
+        for index in range(1, limit + 1):
+            slot = context_dir / f"inline-{index:04d}.json"
+            try:
+                token = secrets.token_urlsafe(24)
+                with open(slot, "x", encoding="utf-8") as handle:
+                    json.dump(
+                        {
+                            "schema_version": 1,
+                            "sequence": index,
+                            "token": token,
+                            "screenshot_path": screenshot_path,
+                            "created_at": _now(),
+                        },
+                        handle,
+                        ensure_ascii=False,
+                        indent=2,
+                        sort_keys=True,
+                    )
+                    handle.write("\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                return {"allowed": True, "token": token, **visual_context_state(task_id)}
+            except FileExistsError:
+                continue
+            except Exception:
+                # A partially written slot must never consume a budget slot.
+                try:
+                    slot.unlink()
+                except FileNotFoundError:
+                    pass
+                raise
+        return {"allowed": False, "token": None, **visual_context_state(task_id)}
+
+
+def release_inline_image(task_id: str, token: str) -> bool:
+    """Release exactly the reservation identified by ``token``."""
+    if not isinstance(token, str) or not token:
+        return False
+    with _inline_budget_lock:
+        root = _require_task_root(task_id)
+        context_dir = _visual_context_dir(root)
+        for slot in sorted(context_dir.glob("inline-*.json")):
+            try:
+                data = json.loads(slot.read_text(encoding="utf-8"))
+            except (FileNotFoundError, json.JSONDecodeError):
+                continue
+            if data.get("token") != token:
+                continue
+            try:
+                slot.unlink()
+            except FileNotFoundError:
+                return False
+            return True
+    return False
 
 
 def _read_trace_links(root: Path) -> list[dict[str, Any]]:

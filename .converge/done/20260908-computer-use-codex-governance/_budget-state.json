@@ -1,0 +1,44 @@
+{
+  "config": {},
+  "extensions": [
+    {
+      "extension_id": "c9f2b2d1-7ec6-49dd-a9a8-1e4b6e4a0c31",
+      "ts": "2026-09-08T09:30:00+08:00",
+      "triggering_block_event_id": "8d491c85fb39",
+      "scope": "outer",
+      "granted_at_usage": 8,
+      "prior_ceiling": 8,
+      "new_ceiling": 9,
+      "supersedes": null,
+      "user_quote": "追加吧"
+    }
+  ],
+  "fsm": {
+    "mode": "standard",
+    "severities": {
+      "1": [
+        "implementation",
+        "architectural"
+      ],
+      "2": [
+        "implementation",
+        "architectural",
+        "structural"
+      ],
+      "5": [
+        "architectural"
+      ],
+      "7": [
+        "architectural",
+        "structural"
+      ],
+      "8": [
+        "structural"
+      ],
+      "4": [
+        "architectural",
+        "implementation"
+      ]
+    }
+  }
+}
