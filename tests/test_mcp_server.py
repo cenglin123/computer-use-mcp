@@ -108,6 +108,109 @@ def test_tools_listed() -> None:
     }
 
 
+def test_registered_mcp_handler_sets_protocol_error_flag(monkeypatch) -> None:
+    import asyncio
+    from mcp.types import CallToolRequest, CallToolRequestParams, CallToolResult
+    import computer_use.mcp_server as server_module
+
+    monkeypatch.setattr(
+        server_module,
+        "_handle_tool_call",
+        lambda name, arguments, **kwargs: json.dumps({"error": "ui_not_found"}),
+    )
+    server = server_module.build_server()
+    server_module.register_server_handlers(server)
+    handler = server.request_handlers[CallToolRequest]
+    request = CallToolRequest(
+        params=CallToolRequestParams(name="click", arguments={"x": 1, "y": 1})
+    )
+
+    response = asyncio.run(handler(request))
+    assert isinstance(response.root, CallToolResult)
+    assert response.root.isError is True
+    assert json.loads(response.root.content[0].text)["error"] == "ui_not_found"
+
+
+def test_registered_mcp_handler_marks_success_without_error(monkeypatch) -> None:
+    import asyncio
+    from mcp.types import CallToolRequest, CallToolRequestParams, CallToolResult
+    import computer_use.mcp_server as server_module
+
+    monkeypatch.setattr(
+        server_module,
+        "_handle_tool_call",
+        lambda name, arguments, **kwargs: json.dumps({"clicked": True}),
+    )
+    server = server_module.build_server()
+    server_module.register_server_handlers(server)
+    handler = server.request_handlers[CallToolRequest]
+    request = CallToolRequest(
+        params=CallToolRequestParams(name="click", arguments={"x": 1, "y": 1})
+    )
+
+    response = asyncio.run(handler(request))
+    assert isinstance(response.root, CallToolResult)
+    assert response.root.isError is False
+
+
+def test_batch_cancellation_stops_before_next_action(monkeypatch) -> None:
+    import json
+    import threading
+    import computer_use.mcp_server as server_module
+
+    called: list[str] = []
+    monkeypatch.setattr(
+        server_module,
+        "_call_tool",
+        lambda name, args, **kwargs: called.append(name) or json.dumps({"ok": True}),
+    )
+    cancellation = threading.Event()
+    cancellation.set()
+
+    result = json.loads(
+        server_module._batch_tool(
+            {"actions": [{"tool": "click", "args": {"x": 1, "y": 1}}]},
+            cancellation_event=cancellation,
+        )
+    )
+    assert result["cancelled"] is True
+    assert result["executed_count"] == 0
+    assert result["cancelled_index"] == 0
+    assert called == []
+
+
+def test_call_tool_checks_cancellation_before_dispatch(monkeypatch) -> None:
+    import threading
+    import computer_use.mcp_server as server_module
+
+    event = threading.Event()
+    event.set()
+
+    def should_not_dispatch(*args, **kwargs):
+        raise AssertionError("dispatch must not start after cancellation")
+
+    monkeypatch.setattr(server_module, "_dispatch_tool", should_not_dispatch)
+    result = json.loads(
+        server_module._call_tool(
+            "click",
+            {"x": 10, "y": 10},
+            trace_context={"trace_id": "cancel-check", "step_index": 1},
+            cancellation_event=event,
+        )
+    )
+    assert result["cancelled"] is True
+    assert result["error"] == "cancelled"
+
+
+def test_failure_for_result_recognizes_cancelled() -> None:
+    import computer_use.mcp_server as server_module
+
+    assert server_module._failure_for_result({"cancelled": True}) == (
+        "cancelled",
+        "cancelled",
+    )
+
+
 def test_save_review_excluded_from_task_context() -> None:
     # save_review is a meta/reporting tool: exempt from the missing_task_id guard
     # and never auto-injected with task_id (like review_task / task management).

@@ -70,9 +70,11 @@ def test_failure_tolerance(monkeypatch: pytest.MonkeyPatch) -> None:
     bk = Bookkeeper()
     bk.submit_record_step(trace_id="t1", step_index=1, tool="click", args={})
     bk.submit_complete_trace(task_id="task1", trace_id="t1", status="succeeded")
-    bk.flush()
+    status = bk.flush()
 
     assert call_order == ["record_step", "complete_trace"]
+    assert status["failure_count"] == 1
+    assert status["flush_failure_count"] == 1
 
 
 def test_flush_completeness(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -96,3 +98,39 @@ def test_flush_completeness(monkeypatch: pytest.MonkeyPatch) -> None:
     bk.flush()
 
     assert counter == n
+
+
+def test_flush_timeout_preserves_queued_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
+    import computer_use.trace as trace_module
+
+    started = threading.Event()
+    release = threading.Event()
+    seen: list[str] = []
+
+    def slow_write(*args: Any, **kwargs: Any) -> None:
+        started.set()
+        release.wait(timeout=1)
+        seen.append("slow")
+
+    monkeypatch.setattr(trace_module, "record_step", slow_write)
+    bk = Bookkeeper()
+    bk.submit_record_step(trace_id="slow", step_index=1, tool="click", args={})
+    bk.submit_record_step(trace_id="queued", step_index=1, tool="click", args={})
+    assert started.wait(timeout=1)
+
+    status = bk.flush(timeout=0.001)
+    assert status["flushed"] is False
+    assert status["pending"] >= 1
+
+    release.set()
+    bk.flush(timeout=1)
+    assert seen == ["slow", "slow"]
+    bk.shutdown(timeout=1)
+
+
+def test_shutdown_rejects_submissions_after_closing() -> None:
+    bk = Bookkeeper()
+    bk.shutdown(timeout=1)
+
+    with pytest.raises(RuntimeError, match="shut down"):
+        bk.submit_record_step(trace_id="closed", step_index=1, tool="click", args={})

@@ -6,6 +6,15 @@
 - 当前工作状态写在 docs/CURRENT.md；CHANGELOG 只记录历史变更。
 -->
 
+## 2026-09-09
+
+### computer-use MCP 可靠性治理
+
+#### 变更内容
+- 修复 UIA 控件可用性与遍历预算，避免等待误判；簿记 flush 超时保留队列并在 trace manifest 暴露证据完整性；MCP 错误返回 isError，GUI 执行保持串行并支持批量步骤边界取消；关闭中的簿记实例拒绝新提交，取消结果会保留失败/部分证据。
+
+---
+
 ## 2026-09-08
 
 ### computer-use MCP 治理改进

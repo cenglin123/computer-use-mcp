@@ -84,7 +84,7 @@ screenshot 保存 PNG 到本地并返回路径。读取该文件即可观察界�
 - `find_control`：按 `name`、`automation_id`、`control_type`、`class_name` 在指定作用域内查找控件，返回矩形和中心坐标。支持 `scope=desktop/foreground/window`，支持 `match=exact/contains/startswith`。MCP 层默认 `scope=foreground`（仅前台窗口，枚举更快）；需要遍历完整桌面时显式传 `scope=desktop`。未命中时返回结构化结果，便于模型换查询重试。
 - `inspect_point`：返回某坐标下的 UIA 控件信息（若可用），用于确认点击目标。已注册为 MCP 工具，可直接调用。
 - `wait_for_window`：事件驱动等待窗口出现或消失，替代固定 `sleep`。默认每 200ms 轮询，超时返回 `{"timeout": true}`。
-- `wait_for_control`：事件驱动等待前台窗口内的指定控件变为可用（存在、启用、可见），或等待其消失。
+- `wait_for_control`：事件驱动等待前台窗口内的指定控件变为可用（存在、启用且未离屏），或等待其消失。`timeout` 与 `poll_interval` 必须是非负有限数；UIA 单次遍历有节点/时间预算，预算耗尽会返回 `truncated=true`，不能将不完整树当作“未找到”的完整证据。
 
 ### 启动类
 
@@ -108,11 +108,17 @@ screenshot 保存 PNG 到本地并返回路径。读取该文件即可观察界�
 
 返回 JSON 包含 `results`（每步结果，含 `index`、`requested_tool`、`tool`、`result`、`timestamp`）、`status`、`failed_index`、`error_kind`、`executed_count`、`requested_count`、`trace_id`、`trace_path`、`artifact_root`、`artifacts` 和 `timestamp`；当 `final_screenshot=true` 时还会包含 `final_screenshot`（保存路径引用及可选 inline 元数据）。`timeout=true` 视为失败。`batch` 内禁止再次调用 `batch` 或 `run_task_plan`，单次最多展开 100 个动作。
 
+工具层结构化错误会在 MCP `CallToolResult` 中设置 `isError=true`，同时保留 JSON 文本中的 `error`、`next_action` 和诊断字段；成功结果为 `isError=false`。`screenshot`/最终截图的 `ImageContent` 仍通过独立内容块返回。
+
+`batch` 与 `run_task_plan` 在步骤边界检查协作取消：返回 `status="cancelled"`、`cancelled=true`、`cancelled_index` 和实际 `executed_count`，不会开始后续输入。传输层取消可能不再发送结果，但服务器会等待已经开始的原子 GUI 调用完成；取消事件会把当前 trace 标为失败，独立任务标为 `cancelled`/`partial`，并保留收尾证据。所有 GUI 观察、安全检查和输入由单一串行执行通道执行，避免并发请求在安全检查后切换前台窗口。
+
 `artifacts` 由 trace 层的扁平 manifest 派生，只列实际存在的文件：
 
 - `artifacts.screenshots`：trace 上下文内的截图 PNG。
 - `artifacts.snapshots`：trace 上下文内的 UI-tree JSON。
 - `artifacts.report`：`report.md` 路径；不存在时为 `null`。
+
+涉及 trace manifest 的响应还包含 `bookkeeping`（`flushed`、`pending`、累计 `failure_count`、本次 flush 的 `flush_failure_count`）和 `evidence_complete`。flush 超时不会删除队列中的记录；`evidence_complete` 依据本次 flush 是否完成、是否仍有 pending，以及本次 flush 是否发生写入失败计算。`evidence_complete=false` 时，调用方应等待后重读复盘结果，不应把当前产物当作完整证据。
 
 `batch` 典型调用示例（等待时间单位为秒）：
 

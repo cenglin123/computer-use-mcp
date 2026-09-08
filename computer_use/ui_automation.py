@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import math
 import threading
 import time
 from ctypes import wintypes
@@ -200,24 +201,49 @@ def _control_matches(
     return True
 
 
-def _collect_descendants(control: object) -> list[object]:
+class _TraversalResult(list[object]):
+    """List-compatible traversal result carrying completeness metadata."""
+
+    def __init__(self, values: list[object], *, truncated: bool = False, timed_out: bool = False) -> None:
+        super().__init__(values)
+        self.truncated = truncated
+        self.timed_out = timed_out
+
+
+def _collect_descendants(
+    control: object,
+    *,
+    max_nodes: int | None = None,
+    deadline: float | None = None,
+) -> _TraversalResult:
     """Return all descendants of ``control`` in depth-first pre-order.
 
     Prefer ``GetDescendantControls`` when available; otherwise recurse via
     ``GetFirstChildControl`` and ``GetNextSiblingControl``.
     """
     if control is None:
-        return []
+        return _TraversalResult([])
 
-    if hasattr(control, "GetDescendantControls"):
+    # The bulk UIA call is efficient, but it cannot be bounded reliably. Use
+    # the explicit walk whenever a caller supplied a budget.
+    if max_nodes is None and deadline is None and hasattr(control, "GetDescendantControls"):
         try:
-            return list(control.GetDescendantControls())
+            return _TraversalResult(list(control.GetDescendantControls()))
         except Exception as exc:  # pragma: no cover
             logger.debug("GetDescendantControls failed, falling back: %s", exc)
 
     result: list[object] = []
     stack = [control]
+    truncated = False
+    timed_out = False
     while stack:
+        if deadline is not None and time.monotonic() >= deadline:
+            timed_out = True
+            truncated = True
+            break
+        if max_nodes is not None and len(result) >= max_nodes:
+            truncated = True
+            break
         current = stack.pop()
         if current is not control:
             result.append(current)
@@ -240,7 +266,7 @@ def _collect_descendants(control: object) -> list[object]:
                 sibling = None
         # Pre-order: push siblings in reverse so the first child is popped first.
         stack.extend(reversed(siblings))
-    return result
+    return _TraversalResult(result, truncated=truncated, timed_out=timed_out)
 
 
 def _control_to_info(control: object) -> ControlInfo:
@@ -434,10 +460,13 @@ def _find_control_object(
     scope: str = "desktop",
     window_name: str | None = None,
     match: str = "contains",
-) -> object | None:
+    max_nodes: int | None = None,
+    deadline: float | None = None,
+    return_status: bool = False,
+) -> object | tuple[object | None, _TraversalResult] | None:
     """Return the first matching UIA control object, or None."""
     if not _uia_available():
-        return None
+        return (None, _TraversalResult([])) if return_status else None
 
     if scope not in {"desktop", "foreground", "window"}:
         raise ValueError(f"Invalid scope: {scope}. Must be one of desktop, foreground, window.")
@@ -452,25 +481,56 @@ def _find_control_object(
     else:  # scope == "window"
         root = _find_window_by_name(window_name)
         if root is None:
-            return None
+            return (None, _TraversalResult([])) if return_status else None
 
     if root is None:
-        return None
+        return (None, _TraversalResult([])) if return_status else None
 
-    for descendant in _collect_descendants(root):
+    descendants = _collect_descendants(root, max_nodes=max_nodes, deadline=deadline)
+    for descendant in descendants:
         if _control_matches(descendant, name, automation_id, control_type, class_name, match):
-            return descendant
-    return None
+            return (descendant, descendants) if return_status else descendant
+    return (None, descendants) if return_status else None
 
 
-def _is_control_available(control: object) -> bool:
+def _read_control_state(control: object, name: str, *, default: bool = True, max_search_seconds: float | None = None) -> bool:
+    """Read a UIA state member whether a test double exposes a value or a method."""
+    marker = object()
+    value: Any = getattr(control, name, marker)
+    if value is marker:
+        return default
+    if callable(value):
+        try:
+            if name == "Exists" and max_search_seconds is not None:
+                value = value(maxSearchSeconds=max(0.0, max_search_seconds), searchIntervalSeconds=0)
+            else:
+                value = value()
+        except TypeError:
+            value = value()
+    return bool(value)
+
+
+def _is_control_available(control: object, *, max_search_seconds: float | None = None) -> bool:
     """Return True if a control exists, is enabled, and is visible."""
     if control is None:
         return False
-    exists = bool(getattr(control, "Exists", True))
-    enabled = bool(getattr(control, "Enabled", True))
-    visible = bool(getattr(control, "Visible", True))
-    return exists and enabled and visible
+    try:
+        exists = _read_control_state(control, "Exists", max_search_seconds=max_search_seconds)
+        if not exists:
+            return False
+        enabled = _read_control_state(
+            control,
+            "IsEnabled" if hasattr(control, "IsEnabled") else "Enabled",
+            max_search_seconds=max_search_seconds,
+        )
+        if not enabled:
+            return False
+        if hasattr(control, "IsOffscreen"):
+            return not _read_control_state(control, "IsOffscreen", default=False, max_search_seconds=max_search_seconds)
+        return _read_control_state(control, "Visible", max_search_seconds=max_search_seconds)
+    except Exception:
+        # A dead or hung UIA element is not safe to use as a readiness signal.
+        return False
 
 
 def find_control(
@@ -499,7 +559,8 @@ def find_control(
         raise ValueError("At least one of name, automation_id, control_type, or class_name is required.")
 
     try:
-        control = _find_control_object(
+        deadline = time.monotonic() + 2.0
+        control, traversal = _find_control_object(
             name=name,
             automation_id=automation_id,
             control_type=control_type,
@@ -507,8 +568,20 @@ def find_control(
             scope=scope,
             window_name=window_name,
             match=match,
+            max_nodes=2000,
+            deadline=deadline,
+            return_status=True,
         )
         if control is None:
+            if traversal.truncated:
+                return {
+                    "found": False,
+                    "uia_available": True,
+                    "blocked": False,
+                    "reason": "traversal_budget_exhausted",
+                    "truncated": True,
+                    "timeout": traversal.timed_out,
+                }
             if scope == "window" and not _find_window_by_name(window_name):
                 return {
                     "found": False,
@@ -530,7 +603,11 @@ def find_control(
                     "reason": "sensitive_window_blocked",
                     "detail": str(exc),
                 }
-        return _info_to_result(info)
+        result = _info_to_result(info)
+        if traversal.truncated:
+            result["truncated"] = True
+            result["traversal_timeout"] = traversal.timed_out
+        return result
     except Exception as exc:  # pragma: no cover
         logger.debug("find_control failed: %s", exc)
         return {"found": False, "uia_available": True, "blocked": False, "reason": "not_found"}
@@ -599,36 +676,63 @@ def wait_for_control(
     Searches the foreground window by default and matches controls using the
     same rules as ``find_control``.
     """
+    if not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout < 0:
+        raise ValueError("timeout must be a non-negative finite number")
+    if not isinstance(poll_interval, (int, float)) or not math.isfinite(poll_interval) or poll_interval < 0:
+        raise ValueError("poll_interval must be a non-negative finite number")
     if not _uia_available():
         return {"present": False, "timeout": True, "uia_available": False}
 
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         try:
-            control = _find_control_object(
+            control, traversal = _find_control_object(
                 name=name,
                 automation_id=automation_id,
                 control_type=control_type,
                 scope="foreground",
                 match="contains",
+                max_nodes=2000,
+                deadline=deadline,
+                return_status=True,
             )
         except Exception as exc:  # pragma: no cover
             logger.debug("wait_for_control poll failed: %s", exc)
             time.sleep(poll_interval)
             continue
 
-        available = _is_control_available(control)
+        remaining = max(0.0, deadline - time.monotonic())
+        # ``exists=False`` must only report disappearance when the UIA
+        # ``Exists`` state is explicitly false.  A disabled, off-screen, or
+        # temporarily unreadable control is still present and should keep
+        # polling instead of being mistaken for disappearance.
+        if control is not None:
+            exists_now = _read_control_state(
+                control, "Exists", default=True, max_search_seconds=remaining
+            )
+            if exists_now is False:
+                return {"present": False, "timeout": False}
+        else:
+            exists_now = False
+        available = _is_control_available(control, max_search_seconds=remaining)
         info = _control_to_info(control) if control is not None else None
 
         if exists and available:
-            return {
+            result = {
                 "present": True,
                 "name": info.name if info is not None else None,
                 "control_type": info.control_type if info is not None else None,
                 "enabled": True,
                 "visible": True,
             }
-        if not exists and not available:
+            if traversal.truncated:
+                result["truncated"] = True
+                result["traversal_timeout"] = traversal.timed_out
+            return result
+        if traversal.truncated:
+            return {"present": False, "timeout": True, "truncated": True, "traversal_timeout": traversal.timed_out}
+
+        if not exists and control is None and not traversal.truncated:
             return {"present": False, "timeout": False}
 
         time.sleep(poll_interval)

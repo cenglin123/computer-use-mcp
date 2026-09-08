@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from datetime import datetime, timezone
 from typing import Any
 
@@ -79,6 +80,7 @@ def run_task_plan(
     capture_screenshots: bool = True,
     task_id: str | None = None,
     is_standalone: bool = False,
+    cancellation_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Execute a structured task plan and produce a trace + report.
 
@@ -106,6 +108,9 @@ def run_task_plan(
     failed_index: int | None = None
 
     for i, step in enumerate(steps):
+        if cancellation_event is not None and cancellation_event.is_set():
+            failed_index = i
+            break
         requested_tool = step.get("tool")
         try:
             tool_name = normalize_nested_tool_name(
@@ -142,20 +147,22 @@ def run_task_plan(
             trace_context["screenshot_path"] = screenshot_path
 
         if task_id:
-            result_text = _call_tool(
-                tool_name,
-                tool_args,
-                context=ExecutionContext(
+            call_kwargs: dict[str, Any] = {"context": ExecutionContext(
                     task_id=task_id,
                     trace_id=trace_id,
                     step_index=step_index,
                     top_level=False,
                     is_standalone=is_standalone,
                     screenshot_path=screenshot_path,
-                ),
-            )
+                )}
+            if cancellation_event is not None:
+                call_kwargs["cancellation_event"] = cancellation_event
+            result_text = _call_tool(tool_name, tool_args, **call_kwargs)
         else:
-            result_text = _call_tool(tool_name, tool_args, trace_context=trace_context)
+            call_kwargs = {"trace_context": trace_context}
+            if cancellation_event is not None:
+                call_kwargs["cancellation_event"] = cancellation_event
+            result_text = _call_tool(tool_name, tool_args, **call_kwargs)
         try:
             result_data = json.loads(result_text)
         except json.JSONDecodeError:
@@ -178,7 +185,7 @@ def run_task_plan(
 
     final_state_path: str | None = None
     final_state_snapshot: dict[str, Any] | None = None
-    if final_state:
+    if final_state and not (cancellation_event is not None and cancellation_event.is_set()):
         try:
             try:
                 snapshot_result = snapshot.get_ui_snapshot(
@@ -208,7 +215,7 @@ def run_task_plan(
     # complete trace (run_task_plan's contract includes the trace + report).
     from computer_use import bookkeep as bookkeep_module
 
-    bookkeep_module.flush_pending()
+    bookkeeping_status = bookkeep_module.flush_pending()
 
     report_path = trace_module.generate_report(trace_id, goal=goal, final_state_path=final_state_path)
 
@@ -228,8 +235,16 @@ def run_task_plan(
         "error_kind": top_level_error_kind,
         "executed_count": len(results),
         "requested_count": len(steps),
+        "bookkeeping": bookkeeping_status,
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
     }
+    if cancellation_event is not None and cancellation_event.is_set():
+        response["cancelled"] = True
+        response["cancelled_index"] = failed_index
+        response["status"] = "cancelled"
+        response["error_kind"] = "cancelled"
+        if final_state:
+            response["final_state_skipped"] = "cancelled"
     if final_state:
         response["final_state_path"] = final_state_path
         response["final_state"] = {

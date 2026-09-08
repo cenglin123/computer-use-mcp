@@ -366,6 +366,51 @@ def test_wait_for_control_invisible_times_out(monkeypatch) -> None:
     assert result["timeout"] is True
 
 
+def test_wait_for_control_exists_false_ignores_unavailable_state() -> None:
+    root = _tree()
+    uia_mod.uia = MagicMock()
+    uia_mod.uia.GetRootControl.return_value = root
+    uia_mod.uia.GetForegroundControl.return_value = root.GetFirstChildControl()
+
+    target = root.GetFirstChildControl().GetFirstChildControl()  # "Tools"
+    target.Enabled = False
+
+    result = uia_mod.wait_for_control(name="Tools", exists=False, timeout=0.05)
+    assert result["timeout"] is True
+
+
+def test_is_control_available_reads_real_uia_state_shape() -> None:
+    class RealShape:
+        def Exists(self, **_kwargs) -> bool:
+            return True
+
+        IsEnabled = True
+        IsOffscreen = False
+
+    assert uia_mod._is_control_available(RealShape()) is True
+
+    class Missing:
+        def Exists(self, **_kwargs) -> bool:
+            raise RuntimeError("dead COM element")
+
+    assert uia_mod._is_control_available(Missing()) is False
+
+
+def test_wait_for_control_rejects_negative_timing() -> None:
+    with pytest.raises(ValueError, match="timeout"):
+        uia_mod.wait_for_control(name="Target", timeout=-1)
+    with pytest.raises(ValueError, match="poll_interval"):
+        uia_mod.wait_for_control(name="Target", poll_interval=-1)
+
+
+def test_collect_descendants_reports_node_budget() -> None:
+    root = _tree()
+    result = uia_mod._collect_descendants(root, max_nodes=1)
+    assert result.truncated is True
+    assert result.timed_out is False
+    assert len(result) == 1
+
+
 def test_inspect_point() -> None:
     target = _FakeControl(
         name="Target",

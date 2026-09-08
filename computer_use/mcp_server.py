@@ -8,6 +8,7 @@ import json
 import logging
 import logging.handlers
 import sys
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import (
     GetPromptResult,
+    CallToolResult,
     ImageContent,
     Prompt,
     PromptMessage,
@@ -132,6 +134,10 @@ _NEXT_ACTION_COORDINATE_OR_SAFETY = (
 #: trees can exceed 200KB and would otherwise dominate the model context.
 MAX_INLINE_SNAPSHOT_CHARS = 200_000
 
+# All observations and real input share one process-wide lane. Moving sync
+# work off the asyncio loop must not allow concurrent foreground-window races.
+_GUI_EXECUTION_LOCK = threading.RLock()
+
 
 @dataclass(frozen=True)
 class ExecutionContext:
@@ -175,6 +181,8 @@ def _error_kind_for_result(error_value: Any) -> str:
     if error_value is None:
         return "unknown"
     text = str(error_value).lower()
+    if text == "cancelled":
+        return "cancelled"
     if text == "ui_not_found":
         return "ui_not_found"
     if text == "stale_uid":
@@ -201,6 +209,8 @@ def _failure_for_result(result: Any) -> tuple[str, str] | None:
     """Return ``(error_kind, message)`` for a structured failed result."""
     if not isinstance(result, dict):
         return None
+    if result.get("cancelled") is True or result.get("status") == "cancelled":
+        return "cancelled", "cancelled"
     if result.get("error"):
         message = str(result["error"])
         return _error_kind_for_result(result["error"]), message
@@ -222,6 +232,17 @@ def _failure_for_result(result: Any) -> tuple[str, str] | None:
                 return nested_failure
         return "unknown", "nested task failed"
     return None
+
+
+def _is_cancelled_result(result: Any) -> bool:
+    return (
+        isinstance(result, dict)
+        and (
+            result.get("cancelled") is True
+            or result.get("status") == "cancelled"
+            or result.get("error") == "cancelled"
+        )
+    )
 
 
 def _with_next_action(result: dict[str, Any], next_action: str) -> dict[str, Any]:
@@ -275,7 +296,28 @@ def _attach_trace_manifest(data: dict[str, Any], trace_id: str) -> dict[str, Any
     # Bookkeeping writes are async; the manifest must reflect the just-recorded
     # trace (batch / run_task_plan / review_task responses include trace_path).
     # flush_pending keeps the background thread alive (unlike flush_bookkeeping).
-    bookkeep_module.flush_pending()
+    previous_flush_status = data.get("bookkeeping")
+    flush_status = bookkeep_module.flush_pending()
+    if not isinstance(flush_status, dict):
+        flush_status = {
+            "flushed": True,
+            "pending": 0,
+            "failure_count": 0,
+            "flush_failure_count": 0,
+        }
+    elif isinstance(previous_flush_status, dict):
+        # A runner may have flushed once before generating its report.  Keep
+        # failures observed by that earlier barrier visible instead of letting
+        # a second clean flush mask them.
+        flush_status = dict(flush_status)
+        flush_status["failure_count"] = max(
+            int(flush_status.get("failure_count", 0) or 0),
+            int(previous_flush_status.get("failure_count", 0) or 0),
+        )
+        flush_status["flush_failure_count"] = (
+            int(flush_status.get("flush_failure_count", 0) or 0)
+            + int(previous_flush_status.get("flush_failure_count", 0) or 0)
+        )
     data_trace_id = data.get("trace_id")
     target_trace_id = data_trace_id if isinstance(data_trace_id, str) else trace_id
     manifest = trace_module.artifact_manifest(target_trace_id)
@@ -287,6 +329,15 @@ def _attach_trace_manifest(data: dict[str, Any], trace_id: str) -> dict[str, Any
         "snapshots": manifest["snapshots"],
         "report": manifest["report_path"],
     }
+    data["bookkeeping"] = flush_status
+    data["evidence_complete"] = bool(
+        flush_status.get("flushed")
+        and flush_status.get("pending", 0) == 0
+        and flush_status.get(
+            "flush_failure_count", flush_status.get("failure_count", 0)
+        )
+        == 0
+    )
     return data
 
 
@@ -296,6 +347,7 @@ def _call_tool(
     trace_context: dict[str, Any] | None = None,
     *,
     context: ExecutionContext | None = None,
+    cancellation_event: threading.Event | None = None,
 ) -> str:
     dispatch_args = dict(args)
     if name not in _TASK_MANAGEMENT_TOOLS:
@@ -342,8 +394,19 @@ def _call_tool(
         if task_id is not None:
             dispatch_kwargs["task_id"] = task_id
             dispatch_kwargs["is_standalone"] = is_standalone
-        payload = _dispatch_tool(name, dispatch_args, cs, **dispatch_kwargs)
-        _consume_runtime_permissions(name, dispatch_args)
+        if cancellation_event is not None:
+            dispatch_kwargs["cancellation_event"] = cancellation_event
+        if cancellation_event is not None and cancellation_event.is_set():
+            payload = json.dumps({
+                "error": "cancelled",
+                "cancelled": True,
+                "cancelled_index": step_index,
+                "executed_count": 0,
+            })
+        else:
+            payload = _dispatch_tool(name, dispatch_args, cs, **dispatch_kwargs)
+        if not (cancellation_event is not None and cancellation_event.is_set()):
+            _consume_runtime_permissions(name, dispatch_args)
     except SensitiveWindowError as exc:
         payload = json.dumps({
             "error": "sensitive_window_blocked",
@@ -526,6 +589,7 @@ def _dispatch_tool(
     parent_step_index: int | str | None = None,
     task_id: str | None = None,
     is_standalone: bool = False,
+    cancellation_event: threading.Event | None = None,
 ) -> str:
     if name == "get_ui_snapshot":
         if args.get("scope") == "desktop" and args.get("include_screenshot") is True:
@@ -933,6 +997,7 @@ def _dispatch_tool(
             parent_step_index=parent_step_index,
             task_id=task_id,
             is_standalone=is_standalone,
+            cancellation_event=cancellation_event,
         )
 
     if name == "click_by_uid":
@@ -1009,6 +1074,7 @@ def _dispatch_tool(
             capture_screenshots=args.get("capture_screenshots", True),
             task_id=task_id,
             is_standalone=is_standalone,
+            cancellation_event=cancellation_event,
         )
         return json.dumps(result)
 
@@ -1145,6 +1211,7 @@ def _batch_tool(
     parent_step_index: int | str | None = None,
     task_id: str | None = None,
     is_standalone: bool = False,
+    cancellation_event: threading.Event | None = None,
 ) -> str:
     """Execute a list of tool calls sequentially and return aggregated results."""
     actions = args["actions"]
@@ -1164,6 +1231,9 @@ def _batch_tool(
     failed_index: int | None = None
 
     for i, action in enumerate(actions):
+        if cancellation_event is not None and cancellation_event.is_set():
+            failed_index = i
+            break
         requested_tool = action.get("tool")
         try:
             tool_name = normalize_nested_tool_name(
@@ -1222,23 +1292,21 @@ def _batch_tool(
 
         try:
             if task_id:
-                result_text = _call_tool(
-                    tool_name,
-                    tool_args,
-                    context=ExecutionContext(
+                call_kwargs: dict[str, Any] = {"context": ExecutionContext(
                         task_id=task_id,
                         trace_id=trace_id,
                         step_index=sub_step_index,
                         top_level=False,
                         is_standalone=is_standalone,
-                    ),
-                )
+                    )}
+                if cancellation_event is not None:
+                    call_kwargs["cancellation_event"] = cancellation_event
+                result_text = _call_tool(tool_name, tool_args, **call_kwargs)
             else:
-                result_text = _call_tool(
-                    tool_name,
-                    tool_args,
-                    trace_context={"trace_id": trace_id, "step_index": sub_step_index},
-                )
+                call_kwargs = {"trace_context": {"trace_id": trace_id, "step_index": sub_step_index}}
+                if cancellation_event is not None:
+                    call_kwargs["cancellation_event"] = cancellation_event
+                result_text = _call_tool(tool_name, tool_args, **call_kwargs)
             try:
                 result_data = json.loads(result_text)
             except json.JSONDecodeError:
@@ -1286,29 +1354,39 @@ def _batch_tool(
         "trace_id": trace_id,
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
     }
+    if cancellation_event is not None and cancellation_event.is_set():
+        response["cancelled"] = True
+        response["cancelled_index"] = failed_index
+        response["status"] = "cancelled"
+        response["error_kind"] = "cancelled"
 
     if final_screenshot:
+        if cancellation_event is not None and cancellation_event.is_set():
+            response["final_screenshot_skipped"] = "cancelled"
+            return json.dumps(response)
         try:
             cs = get_coordinate_system()
             validate_monitor_index(monitor, len(cs.get_monitors()))
             if task_id:
-                screenshot_text = _call_tool(
-                    "screenshot",
-                    {"monitor": monitor},
-                    context=ExecutionContext(
-                        task_id=task_id,
-                        trace_id=trace_id,
-                        step_index=len(actions) + 1,
-                        top_level=False,
-                        is_standalone=is_standalone,
-                    ),
-                )
+                call_kwargs: dict[str, Any] = {
+                    "context": ExecutionContext(
+                            task_id=task_id,
+                            trace_id=trace_id,
+                            step_index=len(actions) + 1,
+                            top_level=False,
+                            is_standalone=is_standalone,
+                        )
+                }
+                if cancellation_event is not None:
+                    call_kwargs["cancellation_event"] = cancellation_event
+                screenshot_text = _call_tool("screenshot", {"monitor": monitor}, **call_kwargs)
             else:
-                screenshot_text = _call_tool(
-                    "screenshot",
-                    {"monitor": monitor},
-                    trace_context={"trace_id": trace_id, "step_index": len(actions) + 1},
-                )
+                call_kwargs = {
+                    "trace_context": {"trace_id": trace_id, "step_index": len(actions) + 1}
+                }
+                if cancellation_event is not None:
+                    call_kwargs["cancellation_event"] = cancellation_event
+                screenshot_text = _call_tool("screenshot", {"monitor": monitor}, **call_kwargs)
             try:
                 response["final_screenshot"] = json.loads(screenshot_text)
             except json.JSONDecodeError:
@@ -1715,9 +1793,10 @@ def _complete_context_trace(
     context: ExecutionContext,
     result_text: str | None = None,
     error: Exception | None = None,
+    cancelled: bool = False,
 ) -> None:
     status = "failed"
-    if error is None and result_text is not None:
+    if error is None and result_text is not None and not cancelled:
         try:
             data: Any = json.loads(result_text)
         except json.JSONDecodeError:
@@ -1731,19 +1810,36 @@ def _complete_context_trace(
         logging.warning("task trace completion failed: %s", exc)
 
 
-def _finish_standalone_context(context: ExecutionContext) -> None:
+def _finish_standalone_context(context: ExecutionContext, *, cancel: bool = False) -> None:
     if not context.is_standalone:
         return
 
     try:
-        bookkeep_module.submit_finish_task(context.task_id)
+        bookkeep_module.submit_finish_task(
+            context.task_id,
+            cancel=cancel,
+            termination_reason="cancel" if cancel else None,
+            evidence_completeness="partial" if cancel else None,
+        )
     except Exception as exc:
         logging.warning("standalone task finish failed: %s", exc)
 
 
-def _handle_tool_call(name: str, arguments: dict) -> str:
+def _handle_tool_call(
+    name: str,
+    arguments: dict,
+    *,
+    cancellation_event: threading.Event | None = None,
+) -> str:
     """Execute one MCP call without exposing input values in outer errors."""
     safe_arguments = arguments or {}
+    if cancellation_event is not None and cancellation_event.is_set():
+        return json.dumps({
+            "error": "cancelled",
+            "cancelled": True,
+            "cancelled_index": 0,
+            "executed_count": 0,
+        })
     if name in _TASK_CONTEXT_EXCLUDED_TOOLS:
         try:
             data = json.loads(_dispatch_tool(name, safe_arguments, None))  # type: ignore[arg-type]
@@ -1787,10 +1883,24 @@ def _handle_tool_call(name: str, arguments: dict) -> str:
             )
 
     context: ExecutionContext | None = None
+    result: str | None = None
+    cancelled = False
     try:
         context = _establish_context(name, safe_arguments)
-        result = _call_tool(name, safe_arguments, context=context)
-        _complete_context_trace(context, result_text=result)
+        result = _call_tool(
+            name,
+            safe_arguments,
+            context=context,
+            cancellation_event=cancellation_event,
+        )
+        try:
+            result_data: Any = json.loads(result)
+        except (TypeError, json.JSONDecodeError):
+            result_data = None
+        cancelled = bool(
+            cancellation_event is not None and cancellation_event.is_set()
+        ) or _is_cancelled_result(result_data)
+        _complete_context_trace(context, result_text=result, cancelled=cancelled)
         return result
     except Exception as exc:
         if context is not None:
@@ -1807,7 +1917,11 @@ def _handle_tool_call(name: str, arguments: dict) -> str:
         return json.dumps({"error": message})
     finally:
         if context is not None:
-            _finish_standalone_context(context)
+            _finish_standalone_context(
+                context,
+                cancel=cancelled
+                or bool(cancellation_event is not None and cancellation_event.is_set()),
+            )
 
 
 #: Maximum base64 payload size for an inline screenshot ImageContent block.
@@ -2007,11 +2121,20 @@ def build_server() -> Server:
     return Server("computer-use", instructions=guidance.SERVER_INSTRUCTIONS)
 
 
-async def serve() -> None:
-    _setup_logging()
-    _apply_input_config()
-    server = build_server()
+def _call_result(content: list[TextContent | ImageContent]) -> CallToolResult:
+    """Wrap content in a protocol result with a deterministic error flag."""
+    failed = False
+    if content and isinstance(content[0], TextContent):
+        try:
+            data = json.loads(content[0].text)
+        except (TypeError, json.JSONDecodeError):
+            data = None
+        failed = _failure_for_result(data) is not None
+    return CallToolResult(content=content, isError=failed)
 
+
+def register_server_handlers(server: Server) -> None:
+    """Register MCP handlers on *server* for protocol-level testing and serving."""
     @server.list_tools()
     async def list_tools() -> list[Tool]:
         return TOOLS
@@ -2029,17 +2152,49 @@ async def serve() -> None:
         return _get_prompt(name)
 
     @server.call_tool()
-    async def call_tool(name: str, arguments: dict) -> list[TextContent | ImageContent]:
-        result = _handle_tool_call(name, arguments)
+    async def call_tool(name: str, arguments: dict) -> CallToolResult:
+        cancellation_event = threading.Event()
+
+        async def run_serialized() -> str:
+            def run_sync() -> str:
+                with _GUI_EXECUTION_LOCK:
+                    return _handle_tool_call(
+                        name,
+                        arguments,
+                        cancellation_event=cancellation_event,
+                    )
+
+            return await asyncio.to_thread(run_sync)
+
+        operation = asyncio.create_task(run_serialized(), name=f"computer-use:{name}")
+        try:
+            result = await asyncio.shield(operation)
+        except asyncio.CancelledError:
+            # A running pyautogui/UIA primitive cannot be safely interrupted.
+            # Signal the worker, then await its completion so no later batch
+            # step can start after transport cancellation.
+            cancellation_event.set()
+            try:
+                await asyncio.shield(operation)
+            except Exception:
+                pass
+            raise
         if name == "screenshot" and (arguments or {}).get("include_image"):
-            return await _screenshot_result_content(result)
+            return _call_result(await _screenshot_result_content(result))
         if (
             name == "batch"
             and (arguments or {}).get("final_screenshot")
             and (arguments or {}).get("final_screenshot_include_image")
         ):
-            return await _batch_result_content(result, include_image=True)
-        return [TextContent(type="text", text=result)]
+            return _call_result(await _batch_result_content(result, include_image=True))
+        return _call_result([TextContent(type="text", text=result)])
+
+
+async def serve() -> None:
+    _setup_logging()
+    _apply_input_config()
+    server = build_server()
+    register_server_handlers(server)
 
     memory_stop = None
     memory_task = None
